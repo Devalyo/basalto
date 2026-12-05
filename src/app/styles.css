@@ -1,0 +1,156 @@
+/*
+ * Basalto UI on Tailwind CSS v4. Components carry Tailwind utility classes; this
+ * file only holds:
+ *   - the Basalt & Ember design tokens (@theme), so utilities such as bg-ember,
+ *     text-ash, p-18 or text-13 use the project's palette and pixel scale;
+ *   - three width variants matching the layout breakpoints;
+ *   - element defaults Tailwind's Preflight does not set (@layer base);
+ *   - native controls styled through vendor pseudo-elements, which utilities
+ *     cannot express cleanly (@layer components): the range slider and the
+ *     <details> disclosure marker.
+ */
+@import "tailwindcss";
+
+@theme {
+  /* Only the project palette: Tailwind's default colors are not used. */
+  --color-*: initial;
+  --color-ground: #14110f;
+  --color-surface: #1c1815;
+  --color-raised: #26201b;
+  --color-block: #322a23;
+  --color-line: #3d342b;
+  --color-line-strong: #5a4c3f;
+  --color-ash: #b0a190;
+  --color-dim: #7a6c5f;
+  --color-fg: #f4ede4;
+  --color-fg-2: #d9cdbf;
+  --color-ember: #ff6b2c;
+  --color-ember-hover: #ff8a52;
+  --color-ember-ink: #1a0d05;
+  --color-ok: #a6c46a;
+  --color-warn: #f5a524;
+  --color-warn-hover: #f8bb55;
+  --color-warn-bg: #382a12;
+  --color-warn-fg: #f8d498;
+  --color-bad: #e5483d;
+  --color-off: #7a6c5f;
+  --color-danger: #ff8a7a;
+  --color-danger-ring: #6a2c25;
+  --color-error-bg: #3a1c18;
+  --color-error-fg: #ffc4ba;
+  --color-black: #000;
+
+  --font-sans: "Archivo Variable", "Archivo", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+
+  /* One spacing step is one pixel, so p-18 is 18px and gap-2 is the 2px block gap. */
+  --spacing: 1px;
+
+  /* Font sizes in pixels; line heights stay inherited unless a leading-* is given. */
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-17: 17px;
+  --text-19: 19px;
+  --text-20: 20px;
+  --text-22: 22px;
+  --text-28: 28px;
+  --text-30: 30px;
+  --text-34: 34px;
+
+  --tracking-label: 0.12em;
+  --tracking-tag: 0.1em;
+  --tracking-wordmark: 0.08em;
+
+  --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.45);
+  --shadow-drawer: -16px 0 40px rgb(0 0 0 / 0.5);
+
+  --animate-pulse-step: pulse-step 1s steps(2) infinite;
+  --animate-progress: progress 1s linear infinite;
+  @keyframes pulse-step {
+    50% { opacity: 0.25; }
+  }
+  @keyframes progress {
+    from { left: -30%; }
+    to { left: 100%; }
+  }
+}
+
+/* Layout widths: wide desktop, narrow (sidebar shrinks, drawer overlays), phone. */
+@custom-variant compact (@media (max-width: 1180px));
+@custom-variant narrow (@media (max-width: 900px));
+@custom-variant phone (@media (max-width: 640px));
+
+@layer base {
+  :root {
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--color-fg);
+    background: var(--color-ground);
+    color-scheme: dark;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+  ::selection { color: var(--color-ember-ink); background: var(--color-ember-hover); }
+  body { min-width: 320px; min-height: 100vh; background: var(--color-ground); }
+  /* Preflight v4 no longer gives buttons a pointer cursor. */
+  button { cursor: pointer; }
+  :where(button, input, select, textarea):disabled { cursor: not-allowed; opacity: 0.45; }
+  :focus-visible { outline: 2px solid var(--color-ember); outline-offset: 2px; }
+  code { font-size: 12px; overflow-wrap: anywhere; }
+
+  /* Text inputs, selects and text areas share one look; utilities still override it
+     because they sit in a later layer. Not :where(): Preflight's own form-control
+     reset (transparent background) would otherwise win. */
+  input:not([type="checkbox"]):not([type="range"]), select, textarea {
+    width: 100%; min-height: 44px; padding: 0 12px; border: 0;
+    background: var(--color-raised); color: var(--color-fg); outline: none;
+  }
+  textarea { padding: 10px 12px; min-height: 76px; resize: vertical; line-height: 1.45; }
+  select {
+    appearance: none; padding-right: 40px; background-repeat: no-repeat; background-position: right 14px center;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23f4ede4' stroke-width='2.5' stroke-linecap='square'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  }
+  select option, select optgroup { background: var(--color-surface); color: var(--color-fg); }
+  input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--color-ember); }
+  input::placeholder, textarea::placeholder { color: var(--color-dim); }
+  input[type="search"]::-webkit-search-cancel-button { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  }
+}
+
+@layer components {
+  /* Range slider: the track fill comes from the --fill custom property set inline. */
+  .range { appearance: none; width: 100%; height: 24px; margin: 0; background: transparent; cursor: pointer; }
+  .range::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, var(--color-ember) var(--fill, 0%), var(--color-line) var(--fill, 0%)); }
+  .range::-webkit-slider-thumb { appearance: none; width: 14px; height: 24px; margin-top: -10px; border: 0; border-radius: 0; background: var(--color-fg); }
+  .range::-moz-range-track { height: 4px; background: var(--color-line); }
+  .range::-moz-range-progress { height: 4px; background: var(--color-ember); }
+  .range::-moz-range-thumb { width: 14px; height: 24px; border: 0; border-radius: 0; background: var(--color-fg); }
+  .range:focus-visible { outline: none; }
+  .range:focus-visible::-webkit-slider-thumb { background: var(--color-ember); }
+  .range:focus-visible::-moz-range-thumb { background: var(--color-ember); }
+
+  /* <details> disclosure: hides the native marker and draws a rotating chevron. */
+  .disclosure { min-width: 0; }
+  .disclosure > summary {
+    display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; list-style: none;
+    font-family: var(--font-mono); font-size: 11px; font-weight: 700; letter-spacing: var(--tracking-label);
+    text-transform: uppercase; color: var(--color-ash);
+  }
+  .disclosure > summary::-webkit-details-marker { display: none; }
+  .disclosure > summary::before {
+    /* content-box: the chevron is 8px plus its 2px borders, as before Preflight. */
+    content: ""; box-sizing: content-box; width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+    transform: rotate(-45deg); transition: transform 0.12s;
+  }
+  .disclosure[open] > summary::before { transform: rotate(45deg); }
+  .disclosure > summary:hover { color: var(--color-fg); }
+}

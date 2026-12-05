@@ -1,0 +1,44 @@
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -11,7 +11,6 @@
+     'effect.cpp',
+     'effect_deband.cpp',
+     'effect_dls.cpp',
+-    'effect_fxaa.cpp',
+     'effect_lut.cpp',
+     'effect_reshade.cpp',
+     'effect_simple.cpp',
+--- a/src/shader/meson.build
++++ b/src/shader/meson.build
+@@ -3,7 +3,6 @@
+     'deband.frag.glsl',
+     'dls.frag.glsl',
+     'full_screen_triangle.vert.glsl',
+-    'fxaa.frag.glsl',
+     'lut.frag.glsl',
+     'smaa_blend.frag.glsl',
+     'smaa_blend.vert.glsl',
+--- a/src/basalt.cpp
++++ b/src/basalt.cpp
+@@ -33,1 +33,0 @@
+-#include "effect_fxaa.hpp"
+@@ -408,1 +407,0 @@
+-        VkFormat srgbFormat  = convertToSRGB(pLogicalSwapchain->format);
+@@ -433,8 +432,3 @@
+-            if (effectStrings[i] == std::string("fxaa"))
+-            {
+-                pLogicalSwapchain->effects.push_back(std::shared_ptr<Effect>(
+-                    new FxaaEffect(pLogicalDevice, srgbFormat, pLogicalSwapchain->imageExtent, firstImages, secondImages, pConfig.get())));
+-                Logger::debug("created FxaaEffect");
+-            }
+-            else if (effectStrings[i] == std::string("cas"))
++            // Basalto no-FXAA variant: the disclaimer-only FXAA component is not built.
++            if (effectStrings[i] == std::string("cas"))
+             {
+--- a/src/shader_sources.hpp
++++ b/src/shader_sources.hpp
+@@ -24,4 +24,0 @@
+-    const std::vector<uint32_t> fxaa_frag = {
+-#include "fxaa.frag.h"
+-    };
+-

@@ -1,0 +1,46 @@
+{
+  "name": "basalto",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "bash scripts/desktop.sh dev",
+    "doctor": "bash scripts/doctor.sh",
+    "desktop:build": "bash scripts/desktop.sh build",
+    "desktop:run": "bash scripts/desktop.sh run",
+    "test:scripts": "node scripts/workflow-tests.mjs",
+    "licenses": "node scripts/third-party-licenses.mjs",
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "check": "tsc -b --pretty false && vitest run",
+    "validate": "bash scripts/validate.sh",
+    "test": "vitest",
+    "test:native": "bash scripts/test-native.sh",
+    "test:desktop": "bash scripts/test-desktop.sh",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@fontsource-variable/archivo": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/plugin-dialog": "^2.7.3",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@tauri-apps/cli": "^2.8.4",
+    "@types/node": "^24.5.2",
+    "@types/react": "^19.1.12",
+    "@types/react-dom": "^19.1.9",
+    "@vitejs/plugin-react": "^5.0.2",
+    "jsdom": "26.1.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "~5.9.2",
+    "vite": "7.3.7",
+    "vitest": "4.1.12"
+  }
+}

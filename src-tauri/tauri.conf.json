@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Basalto",
+  "version": "0.1.0",
+  "identifier": "br.edu.ifrs.basalto",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Basalto",
+        "width": 1240,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "devCsp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm"],
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Shader and post-processing manager for Linux games",
+    "longDescription": "Basalto organizes games, shaders, and reusable presets, then translates them into backend-specific post-processing launch plans through a unified desktop interface.",
+    "linux": {
+      "deb": {
+        "depends": ["xvfb", "imagemagick", "libvulkan1", "libxcb-icccm4", "zlib1g", "libc6 (>= 2.38)", "libstdc++6 (>= 13.1)"],
+        "files": { "/usr/share/doc/basalto/THIRD_PARTY_LICENSES.txt": "../THIRD_PARTY_LICENSES.txt" }
+      },
+      "rpm": {
+        "depends": ["xorg-x11-server-Xvfb", "ImageMagick", "libvulkan.so.1()(64bit)", "libxcb-icccm.so.4()(64bit)", "libz.so.1()(64bit)", "libc.so.6(GLIBC_2.38)(64bit)", "libstdc++.so.6(GLIBCXX_3.4.32)(64bit)"],
+        "files": { "/usr/share/doc/basalto/THIRD_PARTY_LICENSES.txt": "../THIRD_PARTY_LICENSES.txt" }
+      }
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "basalto"
+version = "0.1.0"
+description = "Backend-agnostic shader and post-processing manager for Linux games"
+authors = ["Daniel de Carvalho Machado"]
+edition = "2021"
+
+[lib]
+name = "basalto_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+basalto-core = { path = "../crates/basalto-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"

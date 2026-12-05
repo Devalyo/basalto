@@ -1,0 +1,29 @@
+# Dependencies (recreated by `npm ci`)
+node_modules/
+
+# Build output (recreated by `npm run build` and Cargo)
+/dist/
+target/
+src-tauri/gen/schemas/
+*.tsbuildinfo
+vite.config.ts.timestamp-*
+
+# Optional local Rust toolchain, scratch space and local app data.
+# Anchored with "/" so the bundled preview scene data under
+# crates/basalto-core/assets/preview/vkmark/data/ stays tracked.
+/.tooling/
+/tmp/
+/data/
+
+# Logs, local environment and test coverage
+*.log
+.env
+.env.*
+!.env.example
+coverage/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

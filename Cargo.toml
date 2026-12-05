@@ -1,0 +1,4 @@
+# One workspace for the core and the desktop shell: a single Cargo.lock and target/.
+[workspace]
+members = ["crates/basalto-core", "src-tauri"]
+resolver = "2"

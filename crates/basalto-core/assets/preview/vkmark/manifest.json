@@ -1,0 +1,268 @@
+{
+  "revision": "2025.01-basalto-window-3",
+  "upstreamArchiveSha256": "1ae362844344d0f9878b7a3f13005f77eae705108892a4e8abf237d452d37edc",
+  "dependencies": {
+    "assimp": "6.0.5+ds-1",
+    "draco": "1.5.7+dfsg-2",
+    "pugixml": "1.16-1",
+    "minizip": "1:1.3.dfsg+really1.3.2-3"
+  },
+  "files": [
+    {
+      "name": "BUILD.txt",
+      "sha256": "02b65a3913b999815236071802519af526217ca243fa582822f33585e6688ff1"
+    },
+    {
+      "name": "NOTICES.txt",
+      "sha256": "27a0a62be9e3db4e4f13252f90448fd8bb32dcec21e7559a9c9b7c71ba0940c9"
+    },
+    {
+      "name": "basalto-preview-window",
+      "sha256": "f3a107f18446f7694dfbaae71c945ce6d3979aac218b175e067dc3b962ec816f"
+    },
+    {
+      "name": "data/models/basalto-cube.obj",
+      "sha256": "f4be8ed6c05d95d6b782c565edead5504ca1253a7f17fc876ec0a0bdad382c0d"
+    },
+    {
+      "name": "data/models/basalto-knot.obj",
+      "sha256": "15262a82a33c50c3863bcb51ccc6844870e6364c0dadbca0896966a865a53a32"
+    },
+    {
+      "name": "data/shaders/desktop.frag",
+      "sha256": "0c766e0b2044159334db2080264691f8060856b6e3f10d4b3cbcbeaab1dd4f44"
+    },
+    {
+      "name": "data/shaders/desktop.frag.spv",
+      "sha256": "913fe96b2531b6a22ec0d1d018e9f9bc6006a24a32f93e944f68eb09486786ad"
+    },
+    {
+      "name": "data/shaders/desktop.vert",
+      "sha256": "04465165a75d900b2938573f5c60a4c3651a6d97bb707eee1a5a1b5e7ea6215d"
+    },
+    {
+      "name": "data/shaders/desktop.vert.spv",
+      "sha256": "bce3c51ace0e19cf2d26e833bdd3d834f01eef67c62ed02ae7f8133786576da7"
+    },
+    {
+      "name": "data/shaders/effect2d-blur.frag",
+      "sha256": "e3334d9ebb55e9f0dd9cccda50515082324597e19374b7bca78b520705a469fc"
+    },
+    {
+      "name": "data/shaders/effect2d-blur.frag.spv",
+      "sha256": "c9c0a6736e1dfbd75be7f8841f1e3265dda8c8c2190f85a3db30962fd39d8411"
+    },
+    {
+      "name": "data/shaders/effect2d-edge.frag",
+      "sha256": "8460971b4b419ec463faacd48a2abc19302f33f69c393fb38fa31910e37190c8"
+    },
+    {
+      "name": "data/shaders/effect2d-edge.frag.spv",
+      "sha256": "67e41d03a22a08185162f6833d60bc852c387713b1e92f997a4a8b855edf00ae"
+    },
+    {
+      "name": "data/shaders/effect2d-none.frag",
+      "sha256": "34dd7b14a13876101fc71b4c18fb27a0485c5d25bef014df65bde909bd56c2fb"
+    },
+    {
+      "name": "data/shaders/effect2d-none.frag.spv",
+      "sha256": "baa7de65b53318f5c2e64f22fc029badc5b1f60d2fe2f5c80290e14a02335bd4"
+    },
+    {
+      "name": "data/shaders/effect2d.vert",
+      "sha256": "8d4f3bff8fe91e504aa1c226243a84d7f30308d0fd93d475e39151b89edd7156"
+    },
+    {
+      "name": "data/shaders/effect2d.vert.spv",
+      "sha256": "ce9f6813250bcc71283536a48449d493ea4486ac93f777ebcca7a9235b1f1f29"
+    },
+    {
+      "name": "data/shaders/light-advanced.frag",
+      "sha256": "5d6d3539f4b7b302f7b24bb311a176abd08c5bbfd6656499c59855bfd7225208"
+    },
+    {
+      "name": "data/shaders/light-advanced.frag.spv",
+      "sha256": "f2dc48ca1fb67e64e72f59c69a5318eded71c3199cd9006450bd0f0d73ae7328"
+    },
+    {
+      "name": "data/shaders/light-advanced.vert",
+      "sha256": "2e6ac3e5428de9264222b49a90e625a6a9c5bea16685acda553a71b26485c2ca"
+    },
+    {
+      "name": "data/shaders/light-advanced.vert.spv",
+      "sha256": "9a92766e3121e4c0f83514e2cf5218d259fc8d783ff0e15b68b0eb292b199dad"
+    },
+    {
+      "name": "data/shaders/light-basic-tex.frag",
+      "sha256": "26afc3d3b8bc4cc016f28d8276e1c998f1ea1f17929a5c530b9efce43db22237"
+    },
+    {
+      "name": "data/shaders/light-basic-tex.frag.spv",
+      "sha256": "6bc93a7a2eb10a353af0436f143d774a0fd7223ba1c0d25158ddaf81a7c05778"
+    },
+    {
+      "name": "data/shaders/light-basic-tex.vert",
+      "sha256": "c190d197f8916d4a7a5c2c639741454322f0932c6457c31895cc34995dd4f6e4"
+    },
+    {
+      "name": "data/shaders/light-basic-tex.vert.spv",
+      "sha256": "bc6dfa298d8bf6338ca47a246eaa9c8a27a6559f0edb5ef5cb58441a2909b362"
+    },
+    {
+      "name": "data/shaders/light-basic.frag",
+      "sha256": "6964bf76f66b437d7f7d39af7472e80105bcaa10404218cc365b6f7d648319de"
+    },
+    {
+      "name": "data/shaders/light-basic.frag.spv",
+      "sha256": "8f55fecb7b73da2d6526e220294671709da9be6656648beebdb65e9e4c768c64"
+    },
+    {
+      "name": "data/shaders/light-basic.vert",
+      "sha256": "2371a99cb0328368a48ba955cbbca6dd244e320ee71ca4877b9707fda526e4f9"
+    },
+    {
+      "name": "data/shaders/light-basic.vert.spv",
+      "sha256": "26a7175dabb6a52d78adca64946d059cd68e7b622168841c03b216b55a6b836c"
+    },
+    {
+      "name": "data/shaders/light-cel.frag",
+      "sha256": "a96477223c5f962d06f6b56fe3f37a0c56de46ae350e224e5f83807861804b23"
+    },
+    {
+      "name": "data/shaders/light-cel.frag.spv",
+      "sha256": "6fb2f1cf065d141e8cf13129f10cbfde311398c38de2598ab168dc3f17c009f0"
+    },
+    {
+      "name": "data/shaders/light-phong.frag",
+      "sha256": "f6ddbe2eae752bb3bfef4984959870b72da56154a1d2536c357baeabd4d94cda"
+    },
+    {
+      "name": "data/shaders/light-phong.frag.spv",
+      "sha256": "8f65c8fe5fe2b1a3d6da8ac0abd41f0a88ffedb4a57f1f216b6ef8a694d6de6f"
+    },
+    {
+      "name": "data/shaders/light-phong.vert",
+      "sha256": "ba7a94e6006df7df38fcca2ee7a89dd9459d7b8a6cd6237a61fc1b4c4471a692"
+    },
+    {
+      "name": "data/shaders/light-phong.vert.spv",
+      "sha256": "106d0bd6f8ba13fdb018f9da892c0319c469fcdaa5690550a74d83063ced7796"
+    },
+    {
+      "name": "data/shaders/vkcube.frag",
+      "sha256": "af67dcf4eddb0609b25750fb50a4a40097d5c6303e4023739c3f75e36d8b1fcd"
+    },
+    {
+      "name": "data/shaders/vkcube.frag.spv",
+      "sha256": "e0526f01c34547c30bc16b96afc8f850162e0b4e34779ca14fc615261a428ec7"
+    },
+    {
+      "name": "data/shaders/vkcube.vert",
+      "sha256": "f874f9544a6ab43d0b56962f86795cceae07a7053053278a071b396f8b890e65"
+    },
+    {
+      "name": "data/shaders/vkcube.vert.spv",
+      "sha256": "bd649a579fb0ed818120070dc671f26a257296a91afd0861ae660350b33a1aee"
+    },
+    {
+      "name": "data/textures/basalto-detail.png",
+      "sha256": "95c4b66aaa25a54547976cc2e89b61819155b10ce07c60e6a87c826ad5c69a99"
+    },
+    {
+      "name": "data/textures/desktop-background-1920x1080.png",
+      "sha256": "975bdc746bf5d62d14617da0ca54ef930abf5e022caa1870de3c190db368cf92"
+    },
+    {
+      "name": "data/textures/desktop-background-800x600.png",
+      "sha256": "1f195c743b512f21fbce988f802e04ff2f7b5fea61d455fd7f3c180150034104"
+    },
+    {
+      "name": "data/textures/desktop-window.png",
+      "sha256": "5f9f141f706f2eafda96750653675d633d0c5e4a1c333bdfbfedf86c7e76a2a6"
+    },
+    {
+      "name": "fonts/archivo-latin-variable.ttf",
+      "sha256": "d9bf1fbc65e3d461f6eef587cbd1213d54e89541ecc3f78a253250fe96d4bee8"
+    },
+    {
+      "name": "fonts/jetbrains-mono-latin-variable.ttf",
+      "sha256": "0cdbed80bd4738d97a666e0aabd54e319e09bc2b199f791b9db6154e662206ef"
+    },
+    {
+      "name": "libassimp.so.6",
+      "sha256": "7633ba9688bc939aecae6f69e7d24e4fb893251deffe496e90932dc8649fd2c5"
+    },
+    {
+      "name": "libdraco.so.9",
+      "sha256": "15103ee0019b030144584523501d6630812a97a99a2652b26e7bd544a6a8d5c5"
+    },
+    {
+      "name": "libminizip.so.1",
+      "sha256": "c05d8fdf15fdb2d490c8ac252f80d8ffdf06fdb41f3b1d75cc145bda41135bd9"
+    },
+    {
+      "name": "libpugixml.so.1",
+      "sha256": "37e4bdf6dfd4a8a2d2f85576111cf7b9f702f46f48522979f80912b244dbedd7"
+    },
+    {
+      "name": "licenses/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "name": "licenses/LGPL-2.1.txt",
+      "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551"
+    },
+    {
+      "name": "licenses/OFL-Archivo.txt",
+      "sha256": "c3c8402eec0e31dc9a76851235b1c02a0bb821488b2db8e35bcc2ab60ca8fc2b"
+    },
+    {
+      "name": "licenses/OFL-JetBrains-Mono.txt",
+      "sha256": "403581b69dac5cff4079205e01c6b467e56af449ecbd7247693ddb1baafa005b"
+    },
+    {
+      "name": "licenses/libassimp6.txt",
+      "sha256": "eae92f75f9f4603990270ffe180b2fa6d02507f96c5c2f647c1a637496d170aa"
+    },
+    {
+      "name": "licenses/libdraco9.txt",
+      "sha256": "4ad829de0dc119a251b485695711649c71979ab82759002163fbcc86820432ea"
+    },
+    {
+      "name": "licenses/libglm-dev.txt",
+      "sha256": "15be9b1979ff77544e1860d5acda3520d7530264cc896028ca0754c9a1c39955"
+    },
+    {
+      "name": "licenses/libminizip1t64.txt",
+      "sha256": "9e5b96d63773a5d177ba264254390f792be07e41748ebd94730981c6cac31cc6"
+    },
+    {
+      "name": "licenses/libpugixml1v5.txt",
+      "sha256": "f39ceb614973670c1e02619e469f57c90b70be15eba6366c828261e0d3a1097f"
+    },
+    {
+      "name": "licenses/stb-image.txt",
+      "sha256": "f7e9ed73812898371959e214ac4d82df98152c658f2270f7e9766d833d155e71"
+    },
+    {
+      "name": "licenses/vulkan-headers.txt",
+      "sha256": "c579213e28f67944a7e407816b8a8e1d2d2406b3d820e420aa923807c450dc07"
+    },
+    {
+      "name": "preview-window.c",
+      "sha256": "35e23f34c495ade6abcd6c5dc38f9ed08fe9134767331614143d232598e89263"
+    },
+    {
+      "name": "source.tar.gz",
+      "sha256": "2d7b2530b86c3ab333cee5016ced4afaf6fcc070aecce3e4cb9d8575d55b7722"
+    },
+    {
+      "name": "vkmark",
+      "sha256": "9b01e0d2d46457e76b436425986c3a83143b4ce9a1a762ef8875ccdb63ebc1c1"
+    },
+    {
+      "name": "xcb.so",
+      "sha256": "beb16ea48b3c37bdfe879b42aeb6403b19a6bbbc64de892f12930c4a92a00253"
+    }
+  ]
+}

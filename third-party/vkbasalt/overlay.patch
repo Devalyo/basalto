@@ -1,0 +1,2800 @@
+--- a/src/basalt.cpp
++++ b/src/basalt.cpp
+@@ -13,6 +13,8 @@
+ 
+ #include "util.hpp"
+ #include "keyboard_input.hpp"
++#include "keyboard_input_wayland.hpp"
++#include "overlay.hpp"
+ 
+ #include "logical_device.hpp"
+ #include "logical_swapchain.hpp"
+@@ -51,6 +53,8 @@
+ namespace vkBasalt
+ {
+     std::shared_ptr<Config> pConfig = nullptr;
++    // Basalto: the in-game overlay; null unless the config says "overlay = True".
++    std::unique_ptr<Overlay> pOverlay = nullptr;
+ 
+     Logger Logger::s_instance;
+ 
+@@ -303,6 +307,10 @@
+         Logger::trace("vkDestroyDevice");
+ 
+         LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
++        if (pOverlay)
++        {
++            pOverlay->destroyDevice(pLogicalDevice);
++        }
+         if (pLogicalDevice->commandPool != VK_NULL_HANDLE)
+         {
+             Logger::debug("DestroyCommandPool");
+@@ -353,6 +361,17 @@
+ 
+         modifiedCreateInfo.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+ 
++        // Basalto overlay: drawn into the swapchain images by a render pass. Every
++        // surface supports this usage.
++        if (pConfig->getOption<bool>("overlay", false))
++        {
++            modifiedCreateInfo.imageUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++            if (!pOverlay)
++            {
++                pOverlay = std::make_unique<Overlay>(pConfig.get());
++            }
++        }
++
+         Logger::debug("format " + std::to_string(modifiedCreateInfo.imageFormat));
+         std::shared_ptr<LogicalSwapchain> pLogicalSwapchain(new LogicalSwapchain());
+         pLogicalSwapchain->pLogicalDevice      = pLogicalDevice;
+@@ -370,10 +389,32 @@
+ 
+     // Creates the effects for an existing set of fake images and records their command buffers.
+     // Basalto: shared by swapchain setup and live reload.
+-    void buildEffectChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, const std::vector<std::string>& effectStrings)
++    void buildEffectChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, const std::vector<std::string>& requestedEffects)
+     {
+         VkFormat unormFormat = convertToUNORM(pLogicalSwapchain->format);
+ 
++        // Basalto: each ReShade effect is compiled before anything is created; one that does
++        // not compile is left out instead of reaching vkCreateShaderModule with broken SPIR-V.
++        std::vector<std::string>                        effectStrings;
++        std::vector<std::shared_ptr<reshadefx::module>> modules;
++        for (const std::string& effectName : requestedEffects)
++        {
++            std::shared_ptr<reshadefx::module> module;
++            if (!isBuiltinEffect(effectName))
++            {
++                module = std::make_shared<reshadefx::module>();
++                std::string messages;
++                if (!compileReshadeEffect(
++                        reshadeSourceOf(pConfig.get(), effectName), pLogicalSwapchain->imageExtent, pLogicalSwapchain->format, *module, messages))
++                {
++                    Logger::err("effect " + effectName + " did not compile and is left out");
++                    continue;
++                }
++            }
++            effectStrings.push_back(effectName);
++            modules.push_back(module);
++        }
++
+         // Set 0 is fakeImages, which the game renders into. The sets between effects, plus the
+         // final set needed without mutable formats, belong to this chain, so a live reload can
+         // change the number of effects.
+@@ -447,7 +488,8 @@
+                                                                                                firstImages,
+                                                                                                secondImages,
+                                                                                                pConfig.get(),
+-                                                                                               effectStrings[i])));
++                                                                                               effectStrings[i],
++                                                                                               modules[i].get())));
+                 Logger::debug("created ReshadeEffect");
+             }
+         }
+@@ -485,6 +527,34 @@
+         return error ? std::filesystem::file_time_type::min() : time;
+     }
+ 
++    // Basalto: rebuilds each effect chain of the device, with its images between effects,
++    // in place from the current pConfig. Shared by the config-file live reload and the
++    // in-game overlay. Returns the time taken.
++    std::chrono::milliseconds rebuildEffectChains(LogicalDevice* pLogicalDevice)
++    {
++        std::vector<std::string> effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {"cas"});
++        auto                     started       = std::chrono::steady_clock::now();
++        // Command buffers still in flight reference the old pipelines.
++        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
++        for (auto& it : swapchainMap)
++        {
++            LogicalSwapchain* pLogicalSwapchain = it.second.get();
++            if (pLogicalSwapchain->pLogicalDevice != pLogicalDevice || pLogicalSwapchain->commandBuffersEffect.empty())
++            {
++                continue;
++            }
++            pLogicalDevice->vkd.FreeCommandBuffers(pLogicalDevice->device,
++                                                   pLogicalDevice->commandPool,
++                                                   pLogicalSwapchain->commandBuffersEffect.size(),
++                                                   pLogicalSwapchain->commandBuffersEffect.data());
++            pLogicalSwapchain->commandBuffersEffect.clear();
++            pLogicalSwapchain->effects.clear();
++            pLogicalSwapchain->destroyChainImages();
++            buildEffectChain(pLogicalDevice, pLogicalSwapchain, effectStrings);
++        }
++        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
++    }
++
+     // Basalto live parameters: with "liveReload = True" the config file is checked every
+     // 30 presents. A changed file is re-read and each effect chain, with its images between
+     // effects, is rebuilt in place, so any change applies without restarting the game.
+@@ -508,28 +578,8 @@
+             Logger::warn("live reload: cannot read " + pConfig->path());
+             return;
+         }
+-        std::vector<std::string> effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {"cas"});
+-        auto                     started       = std::chrono::steady_clock::now();
+-        // Command buffers still in flight reference the old pipelines.
+-        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
+-        for (auto& it : swapchainMap)
+-        {
+-            LogicalSwapchain* pLogicalSwapchain = it.second.get();
+-            if (pLogicalSwapchain->pLogicalDevice != pLogicalDevice || pLogicalSwapchain->commandBuffersEffect.empty())
+-            {
+-                continue;
+-            }
+-            pLogicalDevice->vkd.FreeCommandBuffers(pLogicalDevice->device,
+-                                                   pLogicalDevice->commandPool,
+-                                                   pLogicalSwapchain->commandBuffersEffect.size(),
+-                                                   pLogicalSwapchain->commandBuffersEffect.data());
+-            pLogicalSwapchain->commandBuffersEffect.clear();
+-            pLogicalSwapchain->effects.clear();
+-            pLogicalSwapchain->destroyChainImages();
+-            buildEffectChain(pLogicalDevice, pLogicalSwapchain, effectStrings);
+-            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+-            Logger::info("live reload: applied " + pConfig->path() + " in " + std::to_string(elapsed.count()) + " ms");
+-        }
++        auto elapsed = rebuildEffectChains(pLogicalDevice);
++        Logger::info("live reload: applied " + pConfig->path() + " in " + std::to_string(elapsed.count()) + " ms");
+     }
+ 
+     VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_GetSwapchainImagesKHR(VkDevice       device,
+@@ -632,6 +682,17 @@
+         LogicalDevice* pLogicalDevice = deviceMap[GetKey(queue)].get();
+         reloadChangedConfig(pLogicalDevice);
+ 
++        // Basalto overlay: keys, then a debounced change through the same rebuild. Effects
++        // are test-compiled for the size and format of the first swapchain presented.
++        if (pOverlay)
++        {
++            LogicalSwapchain* pFirstSwapchain = swapchainMap[pPresentInfo->pSwapchains[0]].get();
++            if (pOverlay->update(pFirstSwapchain->imageExtent, pFirstSwapchain->format))
++            {
++                pOverlay->applied(rebuildEffectChains(pLogicalDevice));
++            }
++        }
++
+         std::vector<VkSemaphore> presentSemaphores;
+         presentSemaphores.reserve(pPresentInfo->swapchainCount);
+ 
+@@ -660,9 +721,28 @@
+             submitInfo.signalSemaphoreCount = 1;
+             submitInfo.pSignalSemaphores    = &(pLogicalSwapchain->semaphores[index]);
+ 
+-            presentSemaphores.push_back(pLogicalSwapchain->semaphores[index]);
++            // Basalto overlay: while visible, a second batch draws the panel on the final
++            // image after the effect batch (effect -> overlay -> present semaphores).
++            VkSubmitInfo  submitInfos[2] = {submitInfo, {}};
++            OverlaySubmit overlay;
++            bool drawOverlay = i == 0 && pOverlay && pOverlay->record(pLogicalDevice, pLogicalSwapchain, index, presentEffect, overlay);
++            static const VkPipelineStageFlags overlayWaitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++            if (drawOverlay)
++            {
++                submitInfos[1].sType                = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++                submitInfos[1].waitSemaphoreCount   = 1;
++                submitInfos[1].pWaitSemaphores      = &(pLogicalSwapchain->semaphores[index]);
++                submitInfos[1].pWaitDstStageMask    = &overlayWaitStage;
++                submitInfos[1].commandBufferCount   = 1;
++                submitInfos[1].pCommandBuffers      = &overlay.commandBuffer;
++                submitInfos[1].signalSemaphoreCount = 1;
++                submitInfos[1].pSignalSemaphores    = &overlay.signalSemaphore;
++            }
++
++            presentSemaphores.push_back(drawOverlay ? overlay.signalSemaphore : pLogicalSwapchain->semaphores[index]);
+ 
+-            VkResult vr = pLogicalDevice->vkd.QueueSubmit(pLogicalDevice->queue, 1, &submitInfo, VK_NULL_HANDLE);
++            VkResult vr = pLogicalDevice->vkd.QueueSubmit(
++                pLogicalDevice->queue, drawOverlay ? 2 : 1, submitInfos, drawOverlay ? overlay.fence : VK_NULL_HANDLE);
+ 
+             if (vr != VK_SUCCESS)
+             {
+@@ -686,6 +766,10 @@
+         // we need to delete the infos of the oldswapchain
+ 
+         Logger::trace("vkDestroySwapchainKHR " + convertToString(swapchain));
++        if (pOverlay)
++        {
++            pOverlay->destroySwapchain(swapchainMap[swapchain].get());
++        }
+         swapchainMap[swapchain]->destroy();
+         swapchainMap.erase(swapchain);
+         LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
+@@ -830,6 +914,29 @@
+         pLogicalDevice->vkd.DestroyImage(pLogicalDevice->device, image, pAllocator);
+     }
+ 
++    // Basalto overlay: the game's wl_display, for reading overlay keys on native Wayland.
++    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_CreateWaylandSurfaceKHR(VkInstance                           instance,
++                                                                    const VkWaylandSurfaceCreateInfoKHR* pCreateInfo,
++                                                                    const VkAllocationCallbacks*         pAllocator,
++                                                                    VkSurfaceKHR*                        pSurface)
++    {
++        scoped_lock l(globalLock);
++        VkResult    result = instanceDispatchMap[GetKey(instance)].CreateWaylandSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
++        if (result == VK_SUCCESS)
++        {
++            attachWaylandKeyboard(pCreateInfo->display, *pSurface);
++        }
++        return result;
++    }
++
++    VKAPI_ATTR void VKAPI_CALL vkBasalt_DestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
++    {
++        scoped_lock l(globalLock);
++        // Release our Wayland objects while the game's wl_display is still alive.
++        detachWaylandKeyboard(surface);
++        instanceDispatchMap[GetKey(instance)].DestroySurfaceKHR(instance, surface, pAllocator);
++    }
++
+     ///////////////////////////////////////////////////////////////////////////////////////////
+     // Enumeration function
+ 
+@@ -941,6 +1048,13 @@
+         GETPROCADDR(CreateImage); \
+         GETPROCADDR(DestroyImage); \
+         GETPROCADDR(BindImageMemory); \
++    } \
++\
++    /* Basalto overlay: Wayland surfaces, for keyboard input */ \
++    if (vkBasalt::pConfig->getOption<bool>("overlay", false)) \
++    { \
++        GETPROCADDR(CreateWaylandSurfaceKHR); \
++        GETPROCADDR(DestroySurfaceKHR); \
+     }
+ 
+     VK_BASALT_EXPORT PFN_vkVoidFunction VKAPI_CALL vkBasalt_GetDeviceProcAddr(VkDevice device, const char* pName)
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -61,6 +61,7 @@
+         }
+         options.clear();
+         readConfigFile(configFile);
++        reloads++;
+         return true;
+     }
+ 
+@@ -69,6 +70,34 @@
+         return loadedPath;
+     }
+ 
++    uint32_t Config::generation() const
++    {
++        return reloads;
++    }
++
++    void Config::set(const std::string& option, const std::string& value)
++    {
++        // An empty value is kept, so "effects" can become an empty list (pass-through).
++        options[option] = value;
++    }
++
++    bool Config::loadFile(const std::string& file)
++    {
++        std::ifstream configFile(file);
++        if (file.empty() || !configFile.good())
++        {
++            return false;
++        }
++        options.clear();
++        readConfigFile(configFile);
++        return true;
++    }
++
++    void Config::setOptions(const Config& other)
++    {
++        options = other.options;
++    }
++
+     void Config::readConfigFile(std::ifstream& stream)
+     {
+         std::string line;
+--- a/src/config.hpp
++++ b/src/config.hpp
+@@ -21,6 +21,16 @@
+         // Basalto: re-read the file this config was loaded from; keeps this object's address.
+         bool               reload();
+         const std::string& path() const;
++        // Basalto overlay: counts successful reloads, so readers notice that the file won.
++        uint32_t generation() const;
++        // Basalto overlay: changes one option in memory; the file is never written.
++        void set(const std::string& option, const std::string& value);
++        // Basalto overlay: replaces every option with those read from another file (a
++        // preset chosen in the game). path() and generation() do not change, so live
++        // reload keeps watching the original file and a rewrite of it still wins.
++        bool loadFile(const std::string& file);
++        // Basalto overlay: replaces every option with another config's options.
++        void setOptions(const Config& other);
+ 
+         template<typename T>
+         T getOption(const std::string& option, const T& defaultValue = {})
+@@ -33,6 +43,7 @@
+     private:
+         std::unordered_map<std::string, std::string> options;
+         std::string                                  loadedPath;
++        uint32_t                                     reloads = 0;
+ 
+         void readConfigLine(std::string line);
+         void readConfigFile(std::ifstream& stream);
+--- a/src/effect_reshade.cpp
++++ b/src/effect_reshade.cpp
+@@ -28,13 +28,14 @@
+ 
+ namespace vkBasalt
+ {
+-    ReshadeEffect::ReshadeEffect(LogicalDevice*       pLogicalDevice,
+-                                 VkFormat             format,
+-                                 VkExtent2D           imageExtent,
+-                                 std::vector<VkImage> inputImages,
+-                                 std::vector<VkImage> outputImages,
+-                                 Config*              pConfig,
+-                                 std::string          effectName)
++    ReshadeEffect::ReshadeEffect(LogicalDevice*           pLogicalDevice,
++                                 VkFormat                 format,
++                                 VkExtent2D               imageExtent,
++                                 std::vector<VkImage>     inputImages,
++                                 std::vector<VkImage>     outputImages,
++                                 Config*                  pConfig,
++                                 std::string              effectName,
++                                 const reshadefx::module* pModule)
+     {
+         Logger::debug("in creating ReshadeEffect");
+ 
+@@ -54,7 +55,7 @@
+         outputImageViewsUNORM = createImageViews(pLogicalDevice, inputOutputFormatUNORM, outputImages);
+         Logger::debug("created ImageViews");
+ 
+-        createReshadeModule();
++        createReshadeModule(pModule);
+ 
+         enumerateReshadeUniforms(module);
+ 
+@@ -532,8 +533,10 @@
+             renderPassBeginInfo.framebuffer     = VK_NULL_HANDLE; // changed at apply time
+             renderPassBeginInfo.renderArea      = scissor;
+             renderPassBeginInfo.clearValueCount = attachmentDescriptions.size();
+-            VkClearValue clearValues[9]         = {};
+-            renderPassBeginInfo.pClearValues    = clearValues;
++            // Basalto: static, so the pointer outlives this loop; upstream pointed at a local
++            // array that later command buffer recordings read as stale stack memory.
++            static const VkClearValue clearValues[9] = {};
++            renderPassBeginInfo.pClearValues         = clearValues;
+ 
+             renderPassBeginInfos.push_back(renderPassBeginInfo);
+ 
+@@ -1116,10 +1119,36 @@
+         }
+     }
+ 
+-    void ReshadeEffect::createReshadeModule()
++    ReshadeSource reshadeSourceOf(Config* pConfig, const std::string& effectName)
+     {
+-        std::string tempFile  = "/tmp/vkBasalt.spv";
+-        std::string tempFile2 = "/tmp/vkBasalt.spv";
++        return {effectName,
++                pConfig->getOption<std::string>(effectName),
++                pConfig->getOption<std::string>("reshadeIncludePath"),
++                pConfig->getOption<std::string>("reshadeTexturePath")};
++    }
++
++    bool isBuiltinEffect(const std::string& effectName)
++    {
++        // As in buildEffectChain; the Basalto variant builds no FXAA.
++        return effectName == "cas" || effectName == "deband" || effectName == "smaa" || effectName == "lut" || effectName == "dls";
++    }
++
++    namespace
++    {
++        // Results of compileReshadeEffect in this process. Only used with the layer's
++        // global lock held (swapchain setup and present).
++        std::unordered_map<std::string, std::pair<bool, std::string>> compileResults;
++
++        std::string compileKey(const ReshadeSource& source, VkExtent2D extent, bool tenBit)
++        {
++            return source.alias + '\n' + source.path + '\n' + source.includePath + '\n' + source.texturePath + '\n'
++                   + std::to_string(extent.width) + 'x' + std::to_string(extent.height) + (tenBit ? ":10" : ":8");
++        }
++    } // namespace
++
++    bool compileReshadeEffect(const ReshadeSource& source, VkExtent2D extent, VkFormat format, reshadefx::module& module, std::string& messages)
++    {
++        bool tenBit = convertToUNORM(format) == VK_FORMAT_A2R10G10B10_UNORM_PACK32;
+ 
+         reshadefx::preprocessor preprocessor;
+         preprocessor.add_macro_definition("__RESHADE__", std::to_string(INT_MAX));
+@@ -1127,16 +1156,22 @@
+         preprocessor.add_macro_definition("__RENDERER__", "0x20000");
+         // TODO add more macros
+ 
+-        preprocessor.add_macro_definition("BUFFER_WIDTH", std::to_string(imageExtent.width));
+-        preprocessor.add_macro_definition("BUFFER_HEIGHT", std::to_string(imageExtent.height));
++        preprocessor.add_macro_definition("BUFFER_WIDTH", std::to_string(extent.width));
++        preprocessor.add_macro_definition("BUFFER_HEIGHT", std::to_string(extent.height));
+         preprocessor.add_macro_definition("BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)");
+         preprocessor.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
+-        preprocessor.add_macro_definition("BUFFER_COLOR_DEPTH", (inputOutputFormatUNORM == VK_FORMAT_A2R10G10B10_UNORM_PACK32) ? "10" : "8");
+-        preprocessor.add_include_path(pConfig->getOption<std::string>("reshadeIncludePath"));
+-        if (!preprocessor.append_file(pConfig->getOption<std::string>(effectName)))
++        preprocessor.add_macro_definition("BUFFER_COLOR_DEPTH", tenBit ? "10" : "8");
++        // Basalto: reshadefx asserts on an empty folder, which aborted the game.
++        if (!source.includePath.empty())
++        {
++            preprocessor.add_include_path(source.includePath);
++        }
++        bool success = preprocessor.append_file(source.path);
++        if (!success && preprocessor.errors().empty())
+         {
+-            Logger::err("failed to load shader file: " + pConfig->getOption<std::string>(effectName));
++            Logger::err("failed to load shader file: " + source.path);
+             Logger::err("Does the filepath exist and does it not include spaces?");
++            messages = "cannot read " + source.path + "\n";
+         }
+ 
+         reshadefx::parser parser;
+@@ -1145,18 +1180,73 @@
+         if (errors != "")
+         {
+             Logger::err(errors);
++            messages += errors;
+         }
+ 
+         std::unique_ptr<reshadefx::codegen> codegen(reshadefx::create_codegen_spirv(
+             true /* vulkan semantics */, true /* debug info */, true /* uniforms to spec constants */, true /*flip vertex shader*/));
+-        parser.parse(std::move(preprocessor.output()), codegen.get());
++        success = parser.parse(std::move(preprocessor.output()), codegen.get()) && success;
+ 
+         errors = parser.errors();
+         if (errors != "")
+         {
+             Logger::err(errors);
++            messages += errors;
+         }
+         codegen->write_result(module);
++        success = success && !module.spirv.empty();
++
++        // ReshadeEffect loads these files; a missing one would crash it.
++        for (const reshadefx::texture_info& texture : module.textures)
++        {
++            const auto found =
++                std::find_if(texture.annotations.begin(), texture.annotations.end(), [](const auto& a) { return a.name == "source"; });
++            if (texture.semantic == "COLOR" || texture.semantic == "DEPTH" || found == texture.annotations.end())
++            {
++                continue;
++            }
++            std::string filePath = source.texturePath + "/" + found->value.string_data;
++            FILE*       file     = std::fopen(filePath.c_str(), "rb");
++            if (file)
++            {
++                std::fclose(file);
++            }
++            else
++            {
++                Logger::err("couldn't open texture: " + filePath);
++                messages += "couldn't open texture: " + filePath + "\n";
++                success = false;
++            }
++        }
++
++        compileResults[compileKey(source, extent, tenBit)] = {success, messages};
++        return success;
++    }
++
++    bool checkReshadeEffect(const ReshadeSource& source, VkExtent2D extent, VkFormat format, std::string& messages)
++    {
++        auto found = compileResults.find(compileKey(source, extent, convertToUNORM(format) == VK_FORMAT_A2R10G10B10_UNORM_PACK32));
++        if (found != compileResults.end())
++        {
++            messages = found->second.second;
++            return found->second.first;
++        }
++        reshadefx::module module;
++        return compileReshadeEffect(source, extent, format, module, messages);
++    }
++
++    void ReshadeEffect::createReshadeModule(const reshadefx::module* pModule)
++    {
++        // Basalto: buildEffectChain compiles first and leaves out an effect that fails.
++        if (pModule)
++        {
++            module = *pModule;
++        }
++        else
++        {
++            std::string messages;
++            compileReshadeEffect(reshadeSourceOf(pConfig, effectName), imageExtent, inputOutputFormatUNORM, module, messages);
++        }
+ 
+         VkShaderModuleCreateInfo shaderCreateInfo;
+         shaderCreateInfo.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+--- a/src/effect_reshade.hpp
++++ b/src/effect_reshade.hpp
+@@ -22,16 +22,45 @@
+ 
+ namespace vkBasalt
+ {
++    // Basalto: what one ReShade effect is compiled from.
++    struct ReshadeSource
++    {
++        std::string alias;
++        std::string path;        // the FX file ("<alias> = <path>")
++        std::string includePath; // reshadeIncludePath; empty: no include folder
++        std::string texturePath; // reshadeTexturePath
++    };
++
++    // Basalto: the source of an effect as the current config describes it.
++    ReshadeSource reshadeSourceOf(Config* pConfig, const std::string& effectName);
++
++    // Basalto: built into the layer (no FX file).
++    bool isBuiltinEffect(const std::string& effectName);
++
++    // Basalto: the compile step of ReshadeEffect, without any Vulkan object: the same
++    // macros (BUFFER_WIDTH/HEIGHT and colour depth from the swapchain), include folder and
++    // SPIR-V code generator. Fails when the file cannot be read, the preprocessor or the
++    // parser fails, no SPIR-V results, or a texture file the effect loads is missing
++    // (ReshadeEffect would hand a null FILE to stb_image). Messages are logged and returned.
++    // Every result is remembered for this process, per alias, file, folders, size and format.
++    bool compileReshadeEffect(const ReshadeSource& source, VkExtent2D extent, VkFormat format, reshadefx::module& module, std::string& messages);
++
++    // Basalto: compileReshadeEffect without keeping the module; a result remembered from an
++    // earlier compile with the same inputs is returned without compiling again.
++    bool checkReshadeEffect(const ReshadeSource& source, VkExtent2D extent, VkFormat format, std::string& messages);
++
+     class ReshadeEffect : public Effect
+     {
+     public:
+-        ReshadeEffect(LogicalDevice*       pLogicalDevice,
+-                      VkFormat             format,
+-                      VkExtent2D           imageExtent,
+-                      std::vector<VkImage> inputImages,
+-                      std::vector<VkImage> outputImages,
+-                      Config*              pConfig,
+-                      std::string          effectName);
++        // Basalto: pModule, when given, is this effect compiled by compileReshadeEffect.
++        ReshadeEffect(LogicalDevice*           pLogicalDevice,
++                      VkFormat                 format,
++                      VkExtent2D               imageExtent,
++                      std::vector<VkImage>     inputImages,
++                      std::vector<VkImage>     outputImages,
++                      Config*                  pConfig,
++                      std::string              effectName,
++                      const reshadefx::module* pModule = nullptr);
+         void virtual applyEffect(uint32_t imageIndex, VkCommandBuffer commandBuffer) override;
+         void virtual updateEffect() override;
+         void virtual useDepthImage(VkImageView depthImageView) override;
+@@ -98,7 +127,7 @@
+ 
+         std::vector<std::shared_ptr<ReshadeUniform>> uniforms;
+ 
+-        void          createReshadeModule();
++        void          createReshadeModule(const reshadefx::module* pModule);
+         VkFormat      convertReshadeFormat(reshadefx::texture_format texFormat);
+         VkCompareOp   convertReshadeCompareOp(reshadefx::pass_stencil_func compareOp);
+         VkStencilOp   convertReshadeStencilOp(reshadefx::pass_stencil_op stencilOp);
+--- a/src/keyboard_input.cpp
++++ b/src/keyboard_input.cpp
+@@ -1,7 +1,10 @@
+ #include "keyboard_input.hpp"
++#include "keyboard_input_wayland.hpp"
+ 
+ #include "logger.hpp"
+ 
++#include <algorithm>
++
+ // TODO build without X11
+ #ifndef VKBASALT_X11
+ #define VKBASALT_X11 1
+@@ -28,4 +31,20 @@
+ #endif
+         return false;
+     }
++
++    bool queryKeys(const uint32_t* keySymbols, bool* pressed, uint32_t count)
++    {
++        if (queryKeysWayland(keySymbols, pressed, count))
++        {
++            return true;
++        }
++#if VKBASALT_X11
++        if (queryKeysX11(keySymbols, pressed, count))
++        {
++            return true;
++        }
++#endif
++        std::fill(pressed, pressed + count, false);
++        return false;
++    }
+ } // namespace vkBasalt
+--- a/src/keyboard_input.hpp
++++ b/src/keyboard_input.hpp
+@@ -7,4 +7,8 @@
+ {
+     uint32_t convertToKeySym(std::string key);
+     bool     isKeyPressed(uint32_t ks);
++    // Basalto overlay: fills pressed[i] for each key symbol. Reads the Wayland
++    // keyboard when the game presents to a Wayland surface, otherwise X11.
++    // Returns false when no keyboard source is available.
++    bool queryKeys(const uint32_t* keySymbols, bool* pressed, uint32_t count);
+ } // namespace vkBasalt
+--- a/src/keyboard_input_wayland.cpp
++++ b/src/keyboard_input_wayland.cpp
+@@ -0,0 +1,293 @@
++#include "keyboard_input_wayland.hpp"
++
++#include "logger.hpp"
++
++#include <wayland-client.h>
++#include <xkbcommon/xkbcommon.h>
++
++#include <algorithm>
++#include <cstring>
++#include <map>
++#include <set>
++
++#include <poll.h>
++#include <sys/mman.h>
++#include <unistd.h>
++
++// Approach after MangoHud's src/wayland_keybinds.cpp (MIT): own wl_seat and
++// wl_keyboard on a private queue, keymap through xkbcommon. Written for vkBasalt.
++
++namespace vkBasalt
++{
++    namespace
++    {
++        struct WaylandKeyboard
++        {
++            wl_display*     display  = nullptr;
++            wl_event_queue* queue    = nullptr;
++            wl_display*     wrapper  = nullptr; // the game's display, routed to our queue
++            wl_registry*    registry = nullptr;
++            wl_seat*        seat     = nullptr;
++            uint32_t        seatName = 0;
++            wl_keyboard*    keyboard = nullptr;
++            xkb_context*    context  = nullptr;
++            xkb_keymap*     keymap   = nullptr;
++            xkb_state*      state    = nullptr;
++            bool            failed   = false;
++            // xkb keycode -> keysym at shift level 0, so "End" matches with any modifier
++            std::map<uint32_t, uint32_t> pressed;
++            std::set<VkSurfaceKHR>       surfaces;
++        };
++
++        WaylandKeyboard wayland;
++
++        uint32_t baseKeySymbol(uint32_t keycode)
++        {
++            if (!wayland.keymap)
++            {
++                return 0;
++            }
++            xkb_layout_index_t layout = wayland.state ? xkb_state_key_get_layout(wayland.state, keycode) : 0;
++            if (layout == XKB_LAYOUT_INVALID)
++            {
++                layout = 0;
++            }
++            const xkb_keysym_t* symbols = nullptr;
++            int                 count   = xkb_keymap_key_get_syms_by_level(wayland.keymap, keycode, layout, 0, &symbols);
++            return count > 0 ? symbols[0] : 0;
++        }
++
++        void releaseKeyboard()
++        {
++            if (wayland.keyboard)
++            {
++                if (wl_keyboard_get_version(wayland.keyboard) >= WL_KEYBOARD_RELEASE_SINCE_VERSION)
++                    wl_keyboard_release(wayland.keyboard);
++                else
++                    wl_keyboard_destroy(wayland.keyboard);
++                wayland.keyboard = nullptr;
++            }
++            wayland.pressed.clear();
++        }
++
++        void releaseSeat()
++        {
++            releaseKeyboard();
++            if (wayland.seat)
++            {
++                if (wl_seat_get_version(wayland.seat) >= WL_SEAT_RELEASE_SINCE_VERSION)
++                    wl_seat_release(wayland.seat);
++                else
++                    wl_seat_destroy(wayland.seat);
++                wayland.seat     = nullptr;
++                wayland.seatName = 0;
++            }
++        }
++
++        void onKeymap(void*, wl_keyboard*, uint32_t format, int32_t fd, uint32_t size)
++        {
++            if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && wayland.context)
++            {
++                void* data = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
++                if (data != MAP_FAILED)
++                {
++                    const char* text   = static_cast<const char*>(data);
++                    xkb_keymap* keymap = xkb_keymap_new_from_buffer(
++                        wayland.context, text, strnlen(text, size), XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
++                    munmap(data, size);
++                    if (keymap)
++                    {
++                        xkb_state_unref(wayland.state);
++                        xkb_keymap_unref(wayland.keymap);
++                        wayland.keymap = keymap;
++                        wayland.state  = xkb_state_new(keymap);
++                        Logger::debug("overlay: Wayland keymap loaded");
++                    }
++                }
++            }
++            close(fd);
++        }
++
++        void onEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array* keys)
++        {
++            wayland.pressed.clear();
++            const uint32_t* key = static_cast<const uint32_t*>(keys->data);
++            for (size_t i = 0; i < keys->size / sizeof(uint32_t); i++)
++            {
++                wayland.pressed[key[i] + 8] = baseKeySymbol(key[i] + 8);
++            }
++        }
++
++        void onLeave(void*, wl_keyboard*, uint32_t, wl_surface*)
++        {
++            wayland.pressed.clear();
++        }
++
++        void onKey(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state)
++        {
++            // evdev code + 8 is the xkb keycode
++            if (state == WL_KEYBOARD_KEY_STATE_PRESSED)
++                wayland.pressed[key + 8] = baseKeySymbol(key + 8);
++            else
++                wayland.pressed.erase(key + 8);
++        }
++
++        void onModifiers(void*, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
++        {
++            if (wayland.state)
++            {
++                xkb_state_update_mask(wayland.state, depressed, latched, locked, 0, 0, group);
++            }
++        }
++
++        void onRepeatInfo(void*, wl_keyboard*, int32_t, int32_t)
++        {
++        }
++
++        const wl_keyboard_listener keyboardListener = {onKeymap, onEnter, onLeave, onKey, onModifiers, onRepeatInfo};
++
++        void onCapabilities(void*, wl_seat* seat, uint32_t capabilities)
++        {
++            bool hasKeyboard = capabilities & WL_SEAT_CAPABILITY_KEYBOARD;
++            if (hasKeyboard && !wayland.keyboard)
++            {
++                // Created on the seat's queue, which is the private one.
++                wayland.keyboard = wl_seat_get_keyboard(seat);
++                wl_keyboard_add_listener(wayland.keyboard, &keyboardListener, nullptr);
++            }
++            else if (!hasKeyboard && wayland.keyboard)
++            {
++                releaseKeyboard();
++            }
++        }
++
++        void onSeatName(void*, wl_seat*, const char*)
++        {
++        }
++
++        const wl_seat_listener seatListener = {onCapabilities, onSeatName};
++
++        void onGlobal(void*, wl_registry* registry, uint32_t name, const char* interface, uint32_t version)
++        {
++            // Only the first seat; multi-seat setups are rare for games.
++            if (!wayland.seat && !std::strcmp(interface, wl_seat_interface.name))
++            {
++                wayland.seat     = static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5u)));
++                wayland.seatName = name;
++                wl_seat_add_listener(wayland.seat, &seatListener, nullptr);
++            }
++        }
++
++        void onGlobalRemove(void*, wl_registry*, uint32_t name)
++        {
++            if (wayland.seat && name == wayland.seatName)
++            {
++                releaseSeat();
++            }
++        }
++
++        const wl_registry_listener registryListener = {onGlobal, onGlobalRemove};
++
++        // Reads whatever is already on the socket without blocking, then runs only
++        // our queue's handlers. Events for the game's queues stay queued for the game.
++        void pollWayland()
++        {
++            if (!wayland.display || wayland.failed)
++            {
++                return;
++            }
++            while (wl_display_prepare_read_queue(wayland.display, wayland.queue) != 0)
++            {
++                if (wl_display_dispatch_queue_pending(wayland.display, wayland.queue) < 0)
++                {
++                    wayland.failed = true;
++                    return;
++                }
++            }
++            wl_display_flush(wayland.display);
++            pollfd descriptor = {wl_display_get_fd(wayland.display), POLLIN, 0};
++            if (poll(&descriptor, 1, 0) > 0 && (descriptor.revents & POLLIN))
++            {
++                if (wl_display_read_events(wayland.display) < 0)
++                {
++                    wayland.failed = true;
++                }
++            }
++            else
++            {
++                wl_display_cancel_read(wayland.display);
++            }
++            if (!wayland.failed && wl_display_dispatch_queue_pending(wayland.display, wayland.queue) < 0)
++            {
++                wayland.failed = true;
++            }
++            if (wayland.failed)
++            {
++                Logger::warn("overlay: the Wayland connection failed; overlay keys are disabled");
++            }
++        }
++    } // namespace
++
++    void attachWaylandKeyboard(wl_display* display, VkSurfaceKHR surface)
++    {
++        if (!display)
++        {
++            return;
++        }
++        if (wayland.display && wayland.display != display)
++        {
++            Logger::warn("overlay: ignoring a second Wayland display");
++            return;
++        }
++        wayland.surfaces.insert(surface);
++        if (wayland.display)
++        {
++            return;
++        }
++        wayland.display = display;
++        wayland.failed  = false;
++        wayland.queue   = wl_display_create_queue(display);
++        wayland.wrapper = static_cast<wl_display*>(wl_proxy_create_wrapper(display));
++        wl_proxy_set_queue(reinterpret_cast<wl_proxy*>(wayland.wrapper), wayland.queue);
++        wayland.registry = wl_display_get_registry(wayland.wrapper);
++        wl_registry_add_listener(wayland.registry, &registryListener, nullptr);
++        wayland.context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
++        // No roundtrip: the globals arrive through pollWayland() on later frames.
++        wl_display_flush(display);
++        Logger::info("overlay: reading keys from the game's Wayland connection");
++    }
++
++    void detachWaylandKeyboard(VkSurfaceKHR surface)
++    {
++        if (!wayland.surfaces.erase(surface) || !wayland.surfaces.empty())
++        {
++            return;
++        }
++        releaseSeat();
++        if (wayland.registry)
++            wl_registry_destroy(wayland.registry);
++        if (wayland.wrapper)
++            wl_proxy_wrapper_destroy(wayland.wrapper);
++        if (wayland.queue)
++            wl_event_queue_destroy(wayland.queue);
++        xkb_state_unref(wayland.state);
++        xkb_keymap_unref(wayland.keymap);
++        xkb_context_unref(wayland.context);
++        wayland = WaylandKeyboard();
++        Logger::debug("overlay: Wayland keyboard released");
++    }
++
++    bool queryKeysWayland(const uint32_t* keySymbols, bool* pressed, uint32_t count)
++    {
++        if (!wayland.display || wayland.failed)
++        {
++            return false;
++        }
++        pollWayland();
++        for (uint32_t i = 0; i < count; i++)
++        {
++            pressed[i] = std::any_of(wayland.pressed.begin(), wayland.pressed.end(), [&](const auto& key) { return key.second == keySymbols[i]; });
++        }
++        return true;
++    }
++} // namespace vkBasalt
+--- a/src/keyboard_input_wayland.hpp
++++ b/src/keyboard_input_wayland.hpp
+@@ -0,0 +1,25 @@
++#pragma once
++
++#include <cstdint>
++
++#include "vulkan_include.hpp"
++
++struct wl_display;
++
++namespace vkBasalt
++{
++    // Basalto overlay: keyboard state for games that present to a native Wayland
++    // surface. The layer binds its own wl_seat/wl_keyboard on a private event queue
++    // of the game's wl_display, so the game's own listeners are untouched and the
++    // game also receives every key. All functions must be called with the layer's
++    // global lock held.
++
++    // Called after vkCreateWaylandSurfaceKHR succeeded.
++    void attachWaylandKeyboard(wl_display* display, VkSurfaceKHR surface);
++    // Called before vkDestroySurfaceKHR; the last surface releases the objects
++    // while the game's wl_display is still alive.
++    void detachWaylandKeyboard(VkSurfaceKHR surface);
++    // Non-blocking read of the private queue, then fills pressed[i]. Returns false
++    // when no Wayland keyboard is attached.
++    bool queryKeysWayland(const uint32_t* keySymbols, bool* pressed, uint32_t count);
++} // namespace vkBasalt
+--- a/src/keyboard_input_x11.cpp
++++ b/src/keyboard_input_x11.cpp
+@@ -23,11 +23,11 @@
+         return result;
+     }
+ 
+-    bool isKeyPressedX11(uint32_t ks)
++    // Basalto: upstream passed a null Display to Xlib when XOpenDisplay failed,
++    // crashing the game on its first frame. A function-local static is also
++    // initialized exactly once when several threads present concurrently.
++    static Display* sharedDisplay()
+     {
+-        // Basalto: upstream passed a null Display to Xlib when XOpenDisplay failed,
+-        // crashing the game on its first frame. A function-local static is also
+-        // initialized exactly once when several threads present concurrently.
+         static Display* display = []() -> Display* {
+             const char* disVar = getenv("DISPLAY");
+             if (!disVar || !std::strcmp(disVar, ""))
+@@ -46,15 +46,21 @@
+             }
+             return opened;
+         }();
++        return display;
++    }
++
++    // The connection is shared by every presenting thread; Xlib is not
++    // thread-safe without XInitThreads.
++    static std::mutex displayMutex;
+ 
++    bool isKeyPressedX11(uint32_t ks)
++    {
++        Display* display = sharedDisplay();
+         if (!display)
+         {
+             return false;
+         }
+ 
+-        // The connection is shared by every presenting thread; Xlib is not
+-        // thread-safe without XInitThreads.
+-        static std::mutex displayMutex;
+         std::lock_guard<std::mutex> lock(displayMutex);
+ 
+         char keys_return[32];
+@@ -66,4 +72,25 @@
+         return !!(keys_return[kc2 >> 3] & (1 << (kc2 & 7)));
+     }
+ 
++    // Basalto overlay: one XQueryKeymap round trip for several keys.
++    bool queryKeysX11(const uint32_t* keySymbols, bool* pressed, uint32_t count)
++    {
++        Display* display = sharedDisplay();
++        if (!display)
++        {
++            return false;
++        }
++
++        std::lock_guard<std::mutex> lock(displayMutex);
++
++        char keys[32];
++        XQueryKeymap(display, keys);
++        for (uint32_t i = 0; i < count; i++)
++        {
++            KeyCode code = XKeysymToKeycode(display, (KeySym) keySymbols[i]);
++            pressed[i]   = code != 0 && (keys[code >> 3] & (1 << (code & 7)));
++        }
++        return true;
++    }
++
+ } // namespace vkBasalt
+--- a/src/keyboard_input_x11.hpp
++++ b/src/keyboard_input_x11.hpp
+@@ -7,4 +7,5 @@
+ {
+     uint32_t convertToKeySymX11(std::string key);
+     bool     isKeyPressedX11(uint32_t ks);
++    bool     queryKeysX11(const uint32_t* keySymbols, bool* pressed, uint32_t count);
+ } // namespace vkBasalt
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -35,9 +35,33 @@
+     'stb_image_resize.c',
+     'util.cpp',
+     'vkdispatch.cpp',
++    # Basalto overlay
++    'keyboard_input_wayland.cpp',
++    'overlay.cpp',
+ ]
+ 
+ x11_dep = dependency('x11')
++# Basalto overlay: keys on native Wayland (own wl_seat on a private queue).
++wayland_dep = dependency('wayland-client')
++xkbcommon_dep = dependency('xkbcommon')
++
++# Dear ImGui v1.91.9b (MIT, src/imgui/LICENSE.txt); options in overlay_imgui_config.h.
++imgui_args = [
++    '-DIMGUI_IMPL_VULKAN_NO_PROTOTYPES',
++    '-DIMGUI_USER_CONFIG="overlay_imgui_config.h"',
++]
++imgui_include = include_directories('imgui')
++# IM_ASSERT only logs (it must not abort the game), so GCC sees the code after a
++# failed bounds assertion as reachable and warns.
++imgui_lib = static_library('imgui',
++    'imgui/imgui.cpp',
++    'imgui/imgui_draw.cpp',
++    'imgui/imgui_tables.cpp',
++    'imgui/imgui_widgets.cpp',
++    'imgui/backends/imgui_impl_vulkan.cpp',
++    include_directories : imgui_include,
++    cpp_args : imgui_args + ['-Wno-array-bounds'],
++    gnu_symbol_visibility: 'hidden')
+ 
+ conf_paths = configuration_data()
+ conf_paths.set_quoted('SYSCONFDIR', join_paths(get_option('prefix'), get_option('sysconfdir')))
+@@ -52,9 +76,10 @@
+ 
+ shared_library(meson.project_name().to_lower(), 
+     vkBasalt_src, shader_include,
+-    link_with: [keyboard_input_x11_lib],
+-    include_directories : vkBasalt_include_path,
+-    dependencies : [x11_dep, reshade_dep],
++    link_with: [keyboard_input_x11_lib, imgui_lib],
++    include_directories : [vkBasalt_include_path, imgui_include],
++    cpp_args : imgui_args,
++    dependencies : [x11_dep, wayland_dep, xkbcommon_dep, reshade_dep],
+     gnu_symbol_visibility: 'hidden',
+     install : true,
+     install_dir : lib_dir)
+--- a/src/overlay.cpp
++++ b/src/overlay.cpp
+@@ -0,0 +1,1436 @@
++#include "overlay.hpp"
++
++#include "config.hpp"
++#include "command_buffer.hpp"
++#include "effect_reshade.hpp"
++#include "format.hpp"
++#include "framebuffer.hpp"
++#include "image_view.hpp"
++#include "keyboard_input.hpp"
++#include "logger.hpp"
++#include "logical_device.hpp"
++#include "logical_swapchain.hpp"
++
++#include "imgui.h"
++#include "imgui_internal.h" // ImGui::RenderArrow for the key hint
++#include "backends/imgui_impl_vulkan.h"
++
++#include <algorithm>
++#include <cctype>
++#include <charconv>
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <set>
++#include <sstream>
++
++namespace vkBasalt
++{
++    void overlayImGuiAssert(const char* expression, const char* file, int line)
++    {
++        Logger::err(std::string("overlay: ImGui assertion failed: ") + expression + " (" + file + ":" + std::to_string(line) + ")");
++    }
++
++    namespace
++    {
++        // X11 and xkbcommon key symbols are the same numbers.
++        constexpr uint32_t keyUp     = 0xff52;
++        constexpr uint32_t keyDown   = 0xff54;
++        constexpr uint32_t keyLeft   = 0xff51;
++        constexpr uint32_t keyRight  = 0xff53;
++        constexpr uint32_t keySpace  = 0x0020;
++        constexpr uint32_t keyShiftL = 0xffe1;
++        constexpr uint32_t keyShiftR = 0xffe2;
++        constexpr uint32_t keyEnd    = 0xff57;
++        constexpr uint32_t keyDelete = 0xffff;
++
++        constexpr auto repeatDelay    = std::chrono::milliseconds(400);
++        constexpr auto repeatInterval = std::chrono::milliseconds(66);
++        constexpr auto applyDelay     = std::chrono::milliseconds(150);
++        constexpr auto statusDuration = std::chrono::seconds(8); // a refusal stays this long
++
++        // Config numbers are parsed and written without the game's locale.
++        bool parseNumber(const std::string& text, double& result)
++        {
++            const char* first = text.data();
++            const char* last  = first + text.size();
++            if (first != last && *first == '+')
++            {
++                first++;
++            }
++            double value;
++            auto [end, error] = std::from_chars(first, last, value);
++            if (error != std::errc() || first == last || (end != last && !(end + 1 == last && *end == 'f')) || !std::isfinite(value))
++            {
++                return false;
++            }
++            result = value;
++            return true;
++        }
++
++        int decimalsOf(const std::string& text)
++        {
++            size_t dot = text.find('.');
++            if (dot == std::string::npos)
++            {
++                return 0;
++            }
++            int count = 0;
++            for (size_t i = dot + 1; i < text.size() && std::isdigit(static_cast<unsigned char>(text[i])); i++)
++            {
++                count++;
++            }
++            return std::min(count, 6);
++        }
++
++        std::string formatNumber(double value, int decimals, bool trim)
++        {
++            double scale = std::pow(10.0, decimals);
++            value        = std::round(value * scale) / scale;
++            if (value == 0.0)
++            {
++                value = 0.0; // no "-0"
++            }
++            char buffer[64];
++            auto [end, error] = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::fixed, decimals);
++            std::string text(buffer, error == std::errc() ? end : buffer);
++            if (trim && text.find('.') != std::string::npos)
++            {
++                text.erase(text.find_last_not_of('0') + 1);
++                if (text.back() == '.')
++                {
++                    text.pop_back();
++                }
++            }
++            return text;
++        }
++
++        std::vector<std::string> splitList(const std::string& text)
++        {
++            std::vector<std::string> result;
++            std::stringstream        stream(text);
++            std::string              item;
++            while (std::getline(stream, item, ':'))
++            {
++                if (!item.empty())
++                {
++                    result.push_back(item);
++                }
++            }
++            return result;
++        }
++
++        // ImGui's function pointers are process-wide; they belong to this device.
++        LogicalDevice* imguiDevice = nullptr;
++
++        // Command buffers made below the loader need the loader's dispatch pointer,
++        // as in allocateCommandBuffer().
++        VKAPI_ATTR VkResult VKAPI_CALL allocateCommandBuffersForImGui(VkDevice                           device,
++                                                                      const VkCommandBufferAllocateInfo* pAllocateInfo,
++                                                                      VkCommandBuffer*                   pCommandBuffers)
++        {
++            VkResult result = imguiDevice->vkd.AllocateCommandBuffers(device, pAllocateInfo, pCommandBuffers);
++            if (result == VK_SUCCESS)
++            {
++                for (uint32_t i = 0; i < pAllocateInfo->commandBufferCount; i++)
++                {
++                    initializeDispatchTable(pCommandBuffers[i], device);
++                }
++            }
++            return result;
++        }
++
++        VKAPI_ATTR void VKAPI_CALL unavailableFunction()
++        {
++            Logger::err("overlay: ImGui called a Vulkan function the layer could not resolve");
++        }
++
++        // Resolves ImGui's Vulkan calls into the next layer's device dispatch, never
++        // through the loader's exported symbols, which would re-enter this layer. This
++        // runs inside vkQueuePresentKHR with the global lock held: the next layer's
++        // vkGetInstanceProcAddr can call back into this layer's vkGetDeviceProcAddr,
++        // which takes the same lock, so instance functions come from the table the
++        // layer filled at vkCreateInstance.
++        PFN_vkVoidFunction loadForImGui(const char* name, void* userData)
++        {
++            LogicalDevice* pLogicalDevice = static_cast<LogicalDevice*>(userData);
++            if (!std::strcmp(name, "vkAllocateCommandBuffers"))
++            {
++                return reinterpret_cast<PFN_vkVoidFunction>(&allocateCommandBuffersForImGui);
++            }
++            if (!std::strcmp(name, "vkGetPhysicalDeviceMemoryProperties"))
++            {
++                return reinterpret_cast<PFN_vkVoidFunction>(pLogicalDevice->vki.GetPhysicalDeviceMemoryProperties);
++            }
++            if (!std::strcmp(name, "vkGetPhysicalDeviceProperties"))
++            {
++                return reinterpret_cast<PFN_vkVoidFunction>(pLogicalDevice->vki.GetPhysicalDeviceProperties);
++            }
++            if (!std::strcmp(name, "vkGetPhysicalDeviceQueueFamilyProperties"))
++            {
++                return reinterpret_cast<PFN_vkVoidFunction>(pLogicalDevice->vki.GetPhysicalDeviceQueueFamilyProperties);
++            }
++            PFN_vkVoidFunction function = pLogicalDevice->vkd.GetDeviceProcAddr(pLogicalDevice->device, name);
++            if (!function)
++            {
++                // Only ImGui's own window/surface helpers, which the overlay never calls.
++                Logger::debug(std::string("overlay: ") + name + " is unavailable");
++                function = reinterpret_cast<PFN_vkVoidFunction>(&unavailableFunction);
++            }
++            return function;
++        }
++
++        bool useImGuiDevice(LogicalDevice* pLogicalDevice)
++        {
++            if (imguiDevice == pLogicalDevice)
++            {
++                return true;
++            }
++            imguiDevice = pLogicalDevice;
++            if (!ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, loadForImGui, pLogicalDevice))
++            {
++                imguiDevice = nullptr;
++                return false;
++            }
++            return true;
++        }
++
++        void checkVkResult(VkResult result)
++        {
++            if (result != VK_SUCCESS)
++            {
++                Logger::err("overlay: Vulkan error " + std::to_string(result));
++            }
++        }
++
++        // Draws on the image the effect chain left in PRESENT_SRC_KHR and leaves it there.
++        VkRenderPass createOverlayRenderPass(LogicalDevice* pLogicalDevice, VkFormat format)
++        {
++            VkAttachmentDescription attachment = {};
++            attachment.format                  = format;
++            attachment.samples                 = VK_SAMPLE_COUNT_1_BIT;
++            attachment.loadOp                  = VK_ATTACHMENT_LOAD_OP_LOAD;
++            attachment.storeOp                 = VK_ATTACHMENT_STORE_OP_STORE;
++            attachment.stencilLoadOp           = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
++            attachment.stencilStoreOp          = VK_ATTACHMENT_STORE_OP_DONT_CARE;
++            attachment.initialLayout           = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
++            attachment.finalLayout             = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
++
++            VkAttachmentReference reference = {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
++
++            VkSubpassDescription subpass = {};
++            subpass.pipelineBindPoint    = VK_PIPELINE_BIND_POINT_GRAPHICS;
++            subpass.colorAttachmentCount = 1;
++            subpass.pColorAttachments    = &reference;
++
++            // The submit waits for the effect submit's semaphore at this stage; this
++            // dependency chains the layout transition and the load after that wait.
++            VkSubpassDependency dependency = {};
++            dependency.srcSubpass          = VK_SUBPASS_EXTERNAL;
++            dependency.dstSubpass          = 0;
++            dependency.srcStageMask        = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++            dependency.dstStageMask        = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++            dependency.srcAccessMask       = 0;
++            dependency.dstAccessMask       = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++
++            VkRenderPassCreateInfo info = {};
++            info.sType                  = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
++            info.attachmentCount        = 1;
++            info.pAttachments           = &attachment;
++            info.subpassCount           = 1;
++            info.pSubpasses             = &subpass;
++            info.dependencyCount        = 1;
++            info.pDependencies          = &dependency;
++
++            VkRenderPass renderPass = VK_NULL_HANDLE;
++            VkResult     result     = pLogicalDevice->vkd.CreateRenderPass(pLogicalDevice->device, &info, nullptr, &renderPass);
++            ASSERT_VULKAN(result);
++            return result == VK_SUCCESS ? renderPass : VK_NULL_HANDLE;
++        }
++
++        // Warm dark panel with an ember accent and square corners, like the Basalto app.
++        const ImVec4 colorEmber(0.93f, 0.45f, 0.18f, 1.0f);
++        const ImVec4 colorOn(0.55f, 0.82f, 0.45f, 1.0f);
++        const ImVec4 colorOff(0.56f, 0.50f, 0.46f, 1.0f);
++        const ImVec4 colorError(0.96f, 0.38f, 0.32f, 1.0f);
++
++        void applyStyle(float scale)
++        {
++            ImGuiStyle& style = ImGui::GetStyle();
++            ImGui::StyleColorsDark(&style);
++            style.WindowRounding   = 0.0f;
++            style.FrameRounding    = 0.0f;
++            style.GrabRounding     = 0.0f;
++            style.WindowBorderSize = 1.0f;
++            style.WindowPadding    = ImVec2(10.0f, 8.0f);
++            style.FramePadding     = ImVec2(4.0f, 2.0f);
++            style.ItemSpacing      = ImVec2(8.0f, 3.0f);
++            style.ScaleAllSizes(scale);
++
++            ImVec4* colors                  = style.Colors;
++            colors[ImGuiCol_WindowBg]       = ImVec4(0.086f, 0.071f, 0.063f, 0.92f);
++            colors[ImGuiCol_Border]         = ImVec4(0.93f, 0.45f, 0.18f, 0.55f);
++            colors[ImGuiCol_Text]           = ImVec4(0.94f, 0.90f, 0.86f, 1.0f);
++            colors[ImGuiCol_TextDisabled]   = ImVec4(0.60f, 0.54f, 0.50f, 1.0f);
++            colors[ImGuiCol_Separator]      = ImVec4(0.36f, 0.29f, 0.25f, 1.0f);
++            colors[ImGuiCol_FrameBg]        = ImVec4(0.21f, 0.17f, 0.15f, 1.0f);
++            colors[ImGuiCol_PlotHistogram]  = ImVec4(0.55f, 0.47f, 0.42f, 1.0f);
++            colors[ImGuiCol_Header]         = ImVec4(0.93f, 0.45f, 0.18f, 0.22f);
++        }
++    } // namespace
++
++    struct Overlay::Target
++    {
++        LogicalDevice*               pLogicalDevice = nullptr;
++        ImGuiContext*                context        = nullptr;
++        bool                         backendReady   = false;
++        float                        scale          = 1.0f;
++        VkExtent2D                   extent         = {};
++        VkRenderPass                 renderPass     = VK_NULL_HANDLE;
++        std::vector<VkImageView>     imageViews;
++        std::vector<VkFramebuffer>   framebuffers;
++        std::vector<VkSemaphore>     semaphores; // per swapchain image, like vkBasalt's
++        VkCommandPool                commandPool = VK_NULL_HANDLE;
++        // Per frame in flight. ImGui rotates its vertex buffers over the same count,
++        // so waiting for a slot's fence also frees the buffers that slot reuses.
++        std::vector<VkCommandBuffer> commandBuffers;
++        std::vector<VkFence>         fences;
++        uint64_t                     frames = 0;
++        Clock::time_point            lastFrame;
++    };
++
++    Overlay::Overlay(Config* pConfig) : pConfig(pConfig)
++    {
++        toggleKeyName = pConfig->getOption<std::string>("overlayKey", "End");
++        toggleKey     = convertToKeySym(toggleKeyName);
++        if (!toggleKey)
++        {
++            toggleKeyName = "End";
++            toggleKey     = keyEnd;
++        }
++        loadModel();
++        Logger::info("overlay: enabled; " + toggleKeyName + " shows it");
++    }
++
++    Overlay::~Overlay()
++    {
++    }
++
++    // One effect as Basalto describes it: label, folders and adjustable parameters.
++    OverlayEffect Overlay::makeEffect(const std::string& alias, bool enabled) const
++    {
++        auto text = [this](const std::string& option) { return pConfig->getOption<std::string>(option, ""); };
++
++        OverlayEffect effect;
++        effect.alias       = alias;
++        effect.label       = text(alias + ".label");
++        effect.enabled     = enabled;
++        effect.includePath = text(alias + ".includePath");
++        effect.texturePath = text(alias + ".texturePath");
++        if (effect.label.empty())
++        {
++            effect.label = alias;
++        }
++        for (const std::string& key : splitList(text(alias + ".params")))
++        {
++            OverlayParam param;
++            param.key   = key;
++            param.label = text(key + ".label");
++            if (param.label.empty())
++            {
++                param.label = key;
++            }
++            std::string value = text(key);
++            std::string min   = text(key + ".min");
++            std::string max   = text(key + ".max");
++            std::string step  = text(key + ".step");
++            param.hasValue    = parseNumber(value, param.value);
++            // Without min and max the value is shown read-only.
++            param.adjustable = parseNumber(min, param.min) && parseNumber(max, param.max) && param.max > param.min;
++            if (param.adjustable && !(parseNumber(step, param.step) && param.step > 0.0))
++            {
++                param.step = (param.max - param.min) / 100.0;
++                step       = formatNumber(param.step, 6, true);
++            }
++            param.text     = value;
++            param.decimals = std::max(decimalsOf(step), decimalsOf(min)); // of values on the step grid
++            effect.params.push_back(param);
++        }
++        return effect;
++    }
++
++    // Reads what Basalto wrote: the preset title, every effect of the preset with its
++    // label and adjustable parameters, the presets offered and the library. Called at
++    // start, after every reload of the file and after a preset switch; each discards
++    // changes made in the overlay.
++    void Overlay::loadModel()
++    {
++        generation = pConfig->generation();
++
++        RowRef      previous      = cursor;
++        bool        onEffect      = (cursor.kind == Row::Effect || cursor.kind == Row::Param) && cursor.effect < (int) effects.size();
++        std::string selectedAlias = onEffect ? effects[cursor.effect].alias : "";
++        std::string selectedKey   = onEffect && cursor.kind == Row::Param && cursor.param < (int) effects[cursor.effect].params.size()
++                                        ? effects[cursor.effect].params[cursor.param].key
++                                        : "";
++
++        auto text = [this](const std::string& option) { return pConfig->getOption<std::string>(option, ""); };
++
++        title = text("basaltoPreset");
++        if (title.empty())
++        {
++            title = "vkBasalt";
++        }
++
++        std::vector<std::string> enabled = pConfig->getOption<std::vector<std::string>>("effects", {"cas"});
++        std::vector<std::string> all     = splitList(text("basaltoEffects"));
++        if (all.empty())
++        {
++            all = enabled; // not written by Basalto: show the raw effect names
++        }
++
++        effects.clear();
++        for (const std::string& alias : all)
++        {
++            if (!alias.empty())
++            {
++                effects.push_back(makeEffect(alias, std::find(enabled.begin(), enabled.end(), alias) != enabled.end()));
++            }
++        }
++
++        presetId      = text("basaltoPresetId");
++        currentPreset = -1;
++        presets.clear();
++        for (const std::string& name : splitList(text("basaltoPresets")))
++        {
++            OverlayPreset preset = {name, text(name + ".label"), text(name + ".id"), text(name + ".file")};
++            if (preset.label.empty())
++            {
++                preset.label = name;
++            }
++            if (!presetId.empty() && preset.id == presetId)
++            {
++                currentPreset = presets.size();
++            }
++            presets.push_back(preset);
++        }
++        shownPreset   = currentPreset;
++        switchPending = false;
++        edited        = false;
++
++        library     = splitList(text("basaltoLibrary"));
++        addChoice   = std::clamp(addChoice, 0, std::max(0, (int) addCandidates().size() - 1));
++        includePath = text("reshadeIncludePath");
++        texturePath = text("reshadeTexturePath");
++        status.clear();
++
++        // Keep the cursor on the same row when it still exists, else on the first effect.
++        std::vector<RowRef> list = rows();
++        cursor                   = RowRef();
++        bool placed              = false;
++        if (previous.kind == Row::Preset || previous.kind == Row::Add)
++        {
++            for (const RowRef& row : list)
++            {
++                if (row.kind == previous.kind)
++                {
++                    cursor = row;
++                    placed = true;
++                }
++            }
++        }
++        for (size_t i = 0; !placed && i < effects.size(); i++)
++        {
++            if (effects[i].alias != selectedAlias)
++            {
++                continue;
++            }
++            cursor = {Row::Effect, (int) i, -1};
++            placed = true;
++            for (size_t j = 0; j < effects[i].params.size(); j++)
++            {
++                if (effects[i].params[j].key == selectedKey)
++                {
++                    cursor = {Row::Param, (int) i, (int) j};
++                }
++            }
++        }
++        if (!placed && effects.empty() && !list.empty())
++        {
++            cursor = list.front();
++        }
++        pending = false;
++    }
++
++    std::vector<Overlay::RowRef> Overlay::rows() const
++    {
++        std::vector<RowRef> result;
++        if (!presets.empty())
++        {
++            result.push_back({Row::Preset, 0, -1});
++        }
++        bool expanded = cursor.kind == Row::Effect || cursor.kind == Row::Param;
++        for (int i = 0; i < (int) effects.size(); i++)
++        {
++            result.push_back({Row::Effect, i, -1});
++            for (int j = 0; expanded && i == cursor.effect && j < (int) effects[i].params.size(); j++)
++            {
++                result.push_back({Row::Param, i, j});
++            }
++        }
++        if (!addCandidates().empty())
++        {
++            result.push_back({Row::Add, 0, -1});
++        }
++        return result;
++    }
++
++    // Library effects that are not in the list, in the library's order.
++    std::vector<std::string> Overlay::addCandidates() const
++    {
++        std::vector<std::string> result;
++        for (const std::string& alias : library)
++        {
++            bool listed = std::any_of(effects.begin(), effects.end(), [&](const OverlayEffect& effect) { return effect.alias == alias; });
++            if (!listed && std::find(result.begin(), result.end(), alias) == result.end())
++            {
++                result.push_back(alias);
++            }
++        }
++        return result;
++    }
++
++    std::string Overlay::listedEffects() const
++    {
++        std::string result;
++        for (const OverlayEffect& effect : effects)
++        {
++            result += (result.empty() ? "" : ":") + effect.alias;
++        }
++        return result;
++    }
++
++    std::string Overlay::enabledEffects() const
++    {
++        std::string result;
++        for (const OverlayEffect& effect : effects)
++        {
++            if (effect.enabled)
++            {
++                result += (result.empty() ? "" : ":") + effect.alias;
++            }
++        }
++        return result;
++    }
++
++    void Overlay::moveCursor(int delta)
++    {
++        std::vector<RowRef> list = rows();
++        if (list.empty())
++        {
++            return;
++        }
++        int current = 0;
++        for (int i = 0; i < (int) list.size(); i++)
++        {
++            if (list[i] == cursor)
++            {
++                current = i;
++            }
++        }
++        cursor = list[std::clamp(current + delta, 0, (int) list.size() - 1)];
++    }
++
++    // Left/Right on the preset row: wraps around Basalto's list. The switch itself waits
++    // for the keys to rest, like any change.
++    void Overlay::browsePreset(int direction)
++    {
++        int count = presets.size();
++        if (count == 0)
++        {
++            return;
++        }
++        shownPreset   = shownPreset < 0 ? (direction > 0 ? 0 : count - 1) : (shownPreset + direction + count) % count;
++        switchPending = shownPreset != currentPreset;
++        lastChange    = Clock::now();
++        status.clear();
++        Logger::debug("overlay: present " + std::to_string(presents) + ": preset " + presets[shownPreset].label);
++    }
++
++    // Left/Right on the Add row: wraps around the library effects that are not listed.
++    void Overlay::browseLibrary(int direction)
++    {
++        int count = addCandidates().size();
++        if (count > 0)
++        {
++            addChoice = (std::clamp(addChoice, 0, count - 1) + direction + count) % count;
++        }
++    }
++
++    void Overlay::toggleEffect()
++    {
++        if ((cursor.kind != Row::Effect && cursor.kind != Row::Param) || cursor.effect >= (int) effects.size())
++        {
++            return;
++        }
++        OverlayEffect& effect = effects[cursor.effect];
++        if (!effect.enabled && !admit(effect, false))
++        {
++            return;
++        }
++        effect.enabled = !effect.enabled;
++        changed(effect.alias + (effect.enabled ? " on" : " off"));
++    }
++
++    // Space on the Add row: the chosen library effect goes to the end of the list, enabled.
++    void Overlay::addEffect()
++    {
++        std::vector<std::string> candidates = addCandidates();
++        if (candidates.empty())
++        {
++            return;
++        }
++        addChoice            = std::clamp(addChoice, 0, (int) candidates.size() - 1);
++        OverlayEffect effect = makeEffect(candidates[addChoice], true);
++        if (!admit(effect, true))
++        {
++            return;
++        }
++        effects.push_back(effect);
++        changed(effect.alias + " added");
++        int remaining = candidates.size() - 1;
++        if (remaining > 0)
++        {
++            addChoice = std::min(addChoice, remaining - 1); // the next one, or the last
++        }
++        else
++        {
++            cursor = {Row::Effect, (int) effects.size() - 1, -1}; // the Add row is gone
++        }
++    }
++
++    // Delete on an effect or one of its values: the effect leaves the list.
++    void Overlay::removeEffect()
++    {
++        if ((cursor.kind != Row::Effect && cursor.kind != Row::Param) || cursor.effect >= (int) effects.size())
++        {
++            return;
++        }
++        std::string alias = effects[cursor.effect].alias;
++        effects.erase(effects.begin() + cursor.effect);
++        if (effects.empty())
++        {
++            std::vector<RowRef> list = rows(); // only the preset and Add rows remain
++            cursor                   = list.empty() ? RowRef() : list.back();
++        }
++        else
++        {
++            cursor = {Row::Effect, std::min(cursor.effect, (int) effects.size() - 1), -1};
++        }
++        changed(alias + " removed");
++    }
++
++    void Overlay::adjust(int steps)
++    {
++        if (cursor.kind != Row::Param || cursor.effect >= (int) effects.size() || cursor.param >= (int) effects[cursor.effect].params.size())
++        {
++            return;
++        }
++        OverlayParam& param = effects[cursor.effect].params[cursor.param];
++        if (!param.adjustable)
++        {
++            return;
++        }
++        double start = param.hasValue ? param.value : std::clamp(0.0, param.min, param.max);
++        // Snap to the min + n * step grid, then clamp.
++        double value   = param.min + std::round((start + steps * param.step - param.min) / param.step) * param.step;
++        value          = std::clamp(value, param.min, param.max);
++        parseNumber(formatNumber(value, param.decimals, false), value); // rounded to the shown decimals
++        bool different = !param.hasValue || value != param.value;
++        param.value    = value;
++        param.hasValue = true;
++        if (different)
++        {
++            param.text = formatNumber(value, param.decimals, true);
++            changed(param.key + " = " + param.text);
++        }
++    }
++
++    // Before an effect is enabled or added. reshadeIncludePath and reshadeTexturePath are
++    // single folders: every effect that would be enabled must agree on the folder it needs
++    // (as Basalto checks). Then each of them that has not compiled with those folders in
++    // this process is test-compiled. On success the folders are kept for the next apply.
++    bool Overlay::admit(const OverlayEffect& effect, bool adding)
++    {
++        std::vector<const OverlayEffect*> enabledAfter;
++        for (const OverlayEffect& other : effects)
++        {
++            if (other.enabled && other.alias != effect.alias)
++            {
++                enabledAfter.push_back(&other);
++            }
++        }
++        enabledAfter.push_back(&effect);
++
++        std::set<std::string> includes;
++        std::set<std::string> textures;
++        for (const OverlayEffect* other : enabledAfter)
++        {
++            if (!other->includePath.empty())
++                includes.insert(other->includePath);
++            if (!other->texturePath.empty())
++                textures.insert(other->texturePath);
++        }
++        if (includes.size() > 1)
++        {
++            refuse(effect.label + " needs a different include folder");
++            return false;
++        }
++        if (textures.size() > 1)
++        {
++            refuse(effect.label + " needs a different texture folder");
++            return false;
++        }
++        // None needed: keep the current folder (reshadefx asserts on an empty one).
++        std::string include = includes.empty() ? includePath : *includes.begin();
++        std::string texture = textures.empty() ? texturePath : *textures.begin();
++
++        for (const OverlayEffect* other : enabledAfter)
++        {
++            if (!isBuiltinEffect(other->alias)
++                && !compiles(other->alias, pConfig->getOption<std::string>(other->alias, ""), other->label, include, texture))
++            {
++                return false;
++            }
++        }
++        if (include != includePath || texture != texturePath)
++        {
++            Logger::info("overlay: " + effect.label + (adding ? " added" : " enabled") + " with reshadeIncludePath = " + include
++                         + ", reshadeTexturePath = " + texture);
++        }
++        includePath = include;
++        texturePath = texture;
++        return true;
++    }
++
++    bool Overlay::compiles(const std::string& alias, const std::string& path, const std::string& label, const std::string& include, const std::string& texture)
++    {
++        std::string messages;
++        if (checkReshadeEffect({alias, path, include, texture}, extent, format, messages))
++        {
++            return true;
++        }
++        Logger::err("overlay: " + label + " (" + alias + " = " + path + ") does not compile; nothing was changed");
++        refuse(label + ": couldn't compile (see log)");
++        return false;
++    }
++
++    // Loads another preset's config into memory, after test-compiling its enabled effects.
++    // Config::path() stays the file Basalto wrote for the game, so live reload keeps
++    // watching it and Basalto's next rewrite replaces this preset again.
++    bool Overlay::switchPreset(int index)
++    {
++        const OverlayPreset preset = presets[index]; // loadModel() replaces the list
++        Config              target(*pConfig);         // options only
++        if (!target.loadFile(preset.file))
++        {
++            Logger::err("overlay: cannot read " + preset.file + " for preset " + preset.label);
++            refuse(preset.label + ": cannot read its file");
++            return false;
++        }
++
++        // Never clear the folders: reshadefx asserts on an empty include folder.
++        for (const char* folder : {"reshadeIncludePath", "reshadeTexturePath"})
++        {
++            if (target.getOption<std::string>(folder, "").empty() && !pConfig->getOption<std::string>(folder, "").empty())
++            {
++                target.set(folder, pConfig->getOption<std::string>(folder, ""));
++            }
++        }
++        std::string include = target.getOption<std::string>("reshadeIncludePath", "");
++        std::string texture = target.getOption<std::string>("reshadeTexturePath", "");
++        for (const std::string& alias : target.getOption<std::vector<std::string>>("effects", {"cas"}))
++        {
++            if (isBuiltinEffect(alias))
++            {
++                continue;
++            }
++            std::string label = target.getOption<std::string>(alias + ".label", alias);
++            std::string messages;
++            if (!checkReshadeEffect({alias, target.getOption<std::string>(alias, ""), include, texture}, extent, format, messages))
++            {
++                Logger::err("overlay: preset " + preset.label + ": " + label + " does not compile; the preset was not switched");
++                refuse(preset.label + ": " + label + " couldn't compile (see log)");
++                return false;
++            }
++        }
++
++        // Options the layer reads once per process keep their values.
++        for (const char* option : {"overlay", "overlayKey", "liveReload", "toggleKey", "enableOnLaunch", "depthCapture"})
++        {
++            std::string value = pConfig->getOption<std::string>(option, "");
++            if (!value.empty())
++            {
++                target.set(option, value);
++            }
++        }
++        pConfig->setOptions(target);
++        loadModel();
++        lastChange = Clock::now();
++        Logger::info("overlay: present " + std::to_string(presents) + ": switched to preset " + preset.label + " (" + preset.file + ")");
++        return true;
++    }
++
++    void Overlay::refuse(const std::string& message)
++    {
++        status     = message;
++        statusTime = Clock::now();
++        Logger::warn("overlay: " + message);
++    }
++
++    void Overlay::changed(const std::string& what)
++    {
++        pending    = true;
++        edited     = true;
++        lastChange = Clock::now();
++        status.clear();
++        Logger::debug("overlay: present " + std::to_string(presents) + ": " + what);
++    }
++
++    bool Overlay::KeyRepeat::fire(bool pressed, Clock::time_point now, bool repeat)
++    {
++        if (!pressed)
++        {
++            down = false;
++            return false;
++        }
++        if (!down)
++        {
++            down = true;
++            next = now + repeatDelay;
++            return true;
++        }
++        if (repeat && now >= next)
++        {
++            next += repeatInterval;
++            if (next < now)
++            {
++                next = now; // at most one repeat per frame
++            }
++            return true;
++        }
++        return false;
++    }
++
++    bool Overlay::update(VkExtent2D swapchainExtent, VkFormat swapchainFormat)
++    {
++        presents++;
++        Clock::time_point now = Clock::now();
++        extent                = swapchainExtent;
++        format                = swapchainFormat;
++
++        // The config file won: Basalto rewrote it and live reload re-read it.
++        if (generation != pConfig->generation())
++        {
++            loadModel();
++            Logger::info("overlay: reloaded from " + pConfig->path());
++        }
++
++        if (!visible)
++        {
++            // Hidden: one key, one keymap query, nothing else.
++            bool pressed = false;
++            queryKeys(&toggleKey, &pressed, 1);
++            if (pressed && !toggleWasDown)
++            {
++                visible = true;
++                primed  = false;
++                Logger::info("overlay: shown at present " + std::to_string(presents));
++            }
++            toggleWasDown = pressed;
++        }
++        else
++        {
++            const uint32_t keys[9] = {toggleKey, keyUp, keyDown, keyLeft, keyRight, keySpace, keyShiftL, keyShiftR, keyDelete};
++            bool           pressed[9];
++            queryKeys(keys, pressed, 9);
++            bool toggled  = pressed[0] && !toggleWasDown;
++            toggleWasDown = pressed[0];
++            KeyRepeat* repeats[6] = {&upKey, &downKey, &leftKey, &rightKey, &spaceKey, &deleteKey};
++            const int  indices[6] = {1, 2, 3, 4, 5, 8};
++            if (toggled)
++            {
++                visible = false;
++                Logger::info("overlay: hidden at present " + std::to_string(presents));
++            }
++            else if (!primed)
++            {
++                // Keys already held when the panel opened do not act.
++                for (int i = 0; i < 6; i++)
++                {
++                    repeats[i]->down = pressed[indices[i]];
++                    repeats[i]->next = now + repeatDelay;
++                }
++                primed = true;
++            }
++            else
++            {
++                int  stepSize = (pressed[6] || pressed[7]) ? 10 : 1;
++                bool presetRow = cursor.kind == Row::Preset; // one preset per press, no repeat
++                int  side      = 0;
++                if (upKey.fire(pressed[1], now, true))
++                    moveCursor(-1);
++                if (downKey.fire(pressed[2], now, true))
++                    moveCursor(1);
++                if (leftKey.fire(pressed[3], now, !presetRow))
++                    side -= 1;
++                if (rightKey.fire(pressed[4], now, !presetRow))
++                    side += 1;
++                if (side != 0)
++                {
++                    if (cursor.kind == Row::Preset)
++                        browsePreset(side);
++                    else if (cursor.kind == Row::Add)
++                        browseLibrary(side);
++                    else
++                        adjust(side * stepSize);
++                }
++                if (spaceKey.fire(pressed[5], now, false))
++                {
++                    if (cursor.kind == Row::Add)
++                        addEffect();
++                    else
++                        toggleEffect();
++                }
++                if (deleteKey.fire(pressed[8], now, false))
++                    removeEffect();
++            }
++        }
++
++        // Each rebuild recompiles the effects, so wait until the keys rest: 150 ms after
++        // the last change and not while Left/Right is held (the first repeat comes only
++        // after 400 ms). This also runs while hidden, for a change made just before hiding.
++        bool adjusting = visible && (leftKey.down || rightKey.down);
++        if (!(pending || switchPending) || adjusting || now - lastChange < applyDelay)
++        {
++            return false;
++        }
++        // A preset switch drops the changes made to the previous preset.
++        if (switchPending)
++        {
++            switchPending = false;
++            if (shownPreset >= 0 && shownPreset != currentPreset && switchPreset(shownPreset))
++            {
++                return true;
++            }
++            shownPreset = currentPreset; // refused: the row shows the loaded preset again
++        }
++        if (!pending)
++        {
++            return false;
++        }
++        pending = false;
++        pConfig->set("basaltoEffects", listedEffects());
++        pConfig->set("effects", enabledEffects());
++        if (!includePath.empty())
++        {
++            pConfig->set("reshadeIncludePath", includePath);
++        }
++        if (!texturePath.empty())
++        {
++            pConfig->set("reshadeTexturePath", texturePath);
++        }
++        for (const OverlayEffect& effect : effects)
++        {
++            for (const OverlayParam& param : effect.params)
++            {
++                if (param.hasValue)
++                {
++                    pConfig->set(param.key, param.text); // unchanged values keep their exact text
++                }
++            }
++        }
++        return true;
++    }
++
++    void Overlay::applied(std::chrono::milliseconds elapsed)
++    {
++        writeStateFile();
++        std::string preset = currentPreset >= 0 ? presets[currentPreset].label : "none";
++        Logger::info("overlay: applied preset " + preset + (edited ? " (changed)" : "") + ", effects = " + enabledEffects() + " of "
++                     + listedEffects() + " in " + std::to_string(elapsed.count()) + " ms");
++    }
++
++    // "<config>.overlay": the preset, the listed and enabled effects and every listed
++    // value, for Basalto to import. Written to a temporary file and renamed, so a reader
++    // never sees half.
++    void Overlay::writeStateFile()
++    {
++        stateSaved = false;
++        if (pConfig->path().empty())
++        {
++            return;
++        }
++        std::string path      = pConfig->path() + ".overlay";
++        std::string temporary = path + ".tmp";
++        {
++            std::ofstream file(temporary, std::ios::trunc);
++            file << "# Written by the Basalto overlay\n";
++            if (!presetId.empty())
++            {
++                file << "preset = " << presetId << "\n";
++            }
++            file << "basaltoEffects = " << listedEffects() << "\n";
++            file << "effects = " << enabledEffects() << "\n";
++            std::set<std::string> written;
++            for (const OverlayEffect& effect : effects)
++            {
++                for (const OverlayParam& param : effect.params)
++                {
++                    if (param.hasValue && written.insert(param.key).second)
++                    {
++                        file << param.key << " = " << param.text << "\n";
++                    }
++                }
++            }
++            file.flush();
++            stateSaved = file.good();
++        }
++        stateSaved = stateSaved && std::rename(temporary.c_str(), path.c_str()) == 0;
++        if (!stateSaved)
++        {
++            std::remove(temporary.c_str());
++            Logger::warn("overlay: cannot write " + path);
++        }
++    }
++
++    std::unique_ptr<Overlay::Target> Overlay::createTarget(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain)
++    {
++        auto target            = std::make_unique<Target>();
++        target->pLogicalDevice = pLogicalDevice;
++        target->extent         = pLogicalSwapchain->imageExtent;
++        // Same font share of the screen at any height: 19.5 px at 720p, 39 px at 1440p.
++        target->scale = std::max(2.0f, std::round(target->extent.height / 240.0f)) / 2.0f;
++
++        // Like the effects: a UNORM view of an sRGB image when the mutable format is
++        // available, so ImGui's colours are not encoded twice.
++        VkFormat viewFormat = pLogicalDevice->supportsMutableFormat ? convertToUNORM(pLogicalSwapchain->format) : pLogicalSwapchain->format;
++
++        target->renderPass = createOverlayRenderPass(pLogicalDevice, viewFormat);
++        if (!target->renderPass)
++        {
++            return nullptr;
++        }
++        target->imageViews   = createImageViews(pLogicalDevice, viewFormat, pLogicalSwapchain->images);
++        target->framebuffers = createFramebuffers(pLogicalDevice, target->renderPass, target->extent, {target->imageViews});
++        target->semaphores   = createSemaphores(pLogicalDevice, pLogicalSwapchain->imageCount);
++
++        VkCommandPoolCreateInfo poolInfo = {};
++        poolInfo.sType                   = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
++        poolInfo.flags                   = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
++        poolInfo.queueFamilyIndex        = pLogicalDevice->queueFamilyIndex;
++        if (pLogicalDevice->vkd.CreateCommandPool(pLogicalDevice->device, &poolInfo, nullptr, &target->commandPool) != VK_SUCCESS)
++        {
++            destroyTarget(*target);
++            return nullptr;
++        }
++
++        uint32_t slots = std::max(2u, pLogicalSwapchain->imageCount);
++        target->commandBuffers.resize(slots);
++        VkCommandBufferAllocateInfo allocateInfo = {};
++        allocateInfo.sType                       = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
++        allocateInfo.commandPool                 = target->commandPool;
++        allocateInfo.level                       = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++        allocateInfo.commandBufferCount          = slots;
++        if (pLogicalDevice->vkd.AllocateCommandBuffers(pLogicalDevice->device, &allocateInfo, target->commandBuffers.data()) != VK_SUCCESS)
++        {
++            target->commandBuffers.clear();
++            destroyTarget(*target);
++            return nullptr;
++        }
++        for (VkCommandBuffer commandBuffer : target->commandBuffers)
++        {
++            initializeDispatchTable(commandBuffer, pLogicalDevice->device);
++        }
++
++        VkFenceCreateInfo fenceInfo = {};
++        fenceInfo.sType             = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
++        fenceInfo.flags             = VK_FENCE_CREATE_SIGNALED_BIT;
++        target->fences.resize(slots, VK_NULL_HANDLE);
++        for (VkFence& fence : target->fences)
++        {
++            pLogicalDevice->vkd.CreateFence(pLogicalDevice->device, &fenceInfo, nullptr, &fence);
++        }
++
++        target->context = ImGui::CreateContext();
++        ImGui::SetCurrentContext(target->context);
++        ImGuiIO& io    = ImGui::GetIO();
++        io.IniFilename = nullptr;
++        io.LogFilename = nullptr;
++        io.ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoMouseCursorChange;
++        applyStyle(target->scale);
++        // ProggyClean, embedded in ImGui (MIT), rendered at the scaled size.
++        ImFontConfig font;
++        font.SizePixels  = 13.0f * target->scale;
++        font.OversampleH = 2;
++        font.OversampleV = 1;
++        font.PixelSnapH  = true;
++        io.Fonts->AddFontDefault(&font);
++
++        if (!useImGuiDevice(pLogicalDevice))
++        {
++            Logger::err("overlay: cannot load Vulkan functions for ImGui");
++            destroyTarget(*target);
++            return nullptr;
++        }
++        ImGui_ImplVulkan_InitInfo info = {};
++        info.ApiVersion                = VK_API_VERSION_1_1;
++        info.Instance                  = pLogicalDevice->instance;
++        info.PhysicalDevice            = pLogicalDevice->physicalDevice;
++        info.Device                    = pLogicalDevice->device;
++        info.QueueFamily               = pLogicalDevice->queueFamilyIndex;
++        info.Queue                     = pLogicalDevice->queue;
++        info.RenderPass                = target->renderPass;
++        info.MinImageCount             = 2;
++        info.ImageCount                = slots;
++        info.MSAASamples               = VK_SAMPLE_COUNT_1_BIT;
++        info.DescriptorPoolSize        = 8; // ImGui's own pool; only the font texture uses it
++        info.CheckVkResultFn           = checkVkResult;
++        target->backendReady           = ImGui_ImplVulkan_Init(&info);
++        if (!target->backendReady)
++        {
++            Logger::err("overlay: ImGui_ImplVulkan_Init failed");
++            destroyTarget(*target);
++            return nullptr;
++        }
++        target->lastFrame = Clock::now();
++        Logger::info("overlay: drawing on a " + std::to_string(target->extent.width) + "x" + std::to_string(target->extent.height)
++                     + " swapchain, view format " + std::to_string(viewFormat));
++        return target;
++    }
++
++    void Overlay::destroyTarget(Target& target)
++    {
++        LogicalDevice* pLogicalDevice = target.pLogicalDevice;
++        // Overlay command buffers may still run, and ImGui frees its buffers.
++        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
++        if (target.context)
++        {
++            ImGui::SetCurrentContext(target.context);
++            if (target.backendReady && useImGuiDevice(pLogicalDevice))
++            {
++                ImGui_ImplVulkan_Shutdown();
++            }
++            ImGui::DestroyContext(target.context);
++            target.context = nullptr;
++        }
++        VkDevice device = pLogicalDevice->device;
++        for (VkFramebuffer framebuffer : target.framebuffers)
++            pLogicalDevice->vkd.DestroyFramebuffer(device, framebuffer, nullptr);
++        for (VkImageView imageView : target.imageViews)
++            pLogicalDevice->vkd.DestroyImageView(device, imageView, nullptr);
++        for (VkSemaphore semaphore : target.semaphores)
++            pLogicalDevice->vkd.DestroySemaphore(device, semaphore, nullptr);
++        for (VkFence fence : target.fences)
++            pLogicalDevice->vkd.DestroyFence(device, fence, nullptr);
++        if (!target.commandBuffers.empty())
++            pLogicalDevice->vkd.FreeCommandBuffers(device, target.commandPool, target.commandBuffers.size(), target.commandBuffers.data());
++        if (target.commandPool)
++            pLogicalDevice->vkd.DestroyCommandPool(device, target.commandPool, nullptr);
++        if (target.renderPass)
++            pLogicalDevice->vkd.DestroyRenderPass(device, target.renderPass, nullptr);
++        target = Target();
++    }
++
++    void Overlay::destroySwapchain(LogicalSwapchain* pLogicalSwapchain)
++    {
++        auto found = targets.find(pLogicalSwapchain);
++        if (found == targets.end())
++        {
++            return;
++        }
++        if (found->second)
++        {
++            destroyTarget(*found->second);
++        }
++        targets.erase(found);
++    }
++
++    void Overlay::destroyDevice(LogicalDevice* pLogicalDevice)
++    {
++        for (auto it = targets.begin(); it != targets.end();)
++        {
++            if (it->second && it->second->pLogicalDevice == pLogicalDevice)
++            {
++                destroyTarget(*it->second);
++                it = targets.erase(it);
++            }
++            else
++            {
++                ++it;
++            }
++        }
++        if (imguiDevice == pLogicalDevice)
++        {
++            imguiDevice = nullptr;
++        }
++    }
++
++    bool Overlay::record(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, uint32_t imageIndex, bool effectsOn, OverlaySubmit& submit)
++    {
++        if (!visible || broken || pLogicalSwapchain->images.empty())
++        {
++            return false;
++        }
++        std::unique_ptr<Target>& slot = targets[pLogicalSwapchain];
++        if (!slot)
++        {
++            slot = createTarget(pLogicalDevice, pLogicalSwapchain);
++            if (!slot)
++            {
++                // Do not retry every frame.
++                broken = true;
++                Logger::err("overlay: cannot draw; the panel is disabled for this run");
++                return false;
++            }
++        }
++        Target& target = *slot;
++        ImGui::SetCurrentContext(target.context);
++        if (!useImGuiDevice(pLogicalDevice))
++        {
++            return false;
++        }
++
++        uint32_t frame = target.frames % target.fences.size();
++        if (pLogicalDevice->vkd.WaitForFences(pLogicalDevice->device, 1, &target.fences[frame], VK_TRUE, 1000000000ull) != VK_SUCCESS)
++        {
++            Logger::warn("overlay: the previous panel frame did not finish; skipping a frame");
++            return false;
++        }
++
++        Clock::time_point now = Clock::now();
++        ImGuiIO&          io  = ImGui::GetIO();
++        io.DisplaySize        = ImVec2((float) target.extent.width, (float) target.extent.height);
++        io.DeltaTime          = std::max(1e-4f, std::chrono::duration<float>(now - target.lastFrame).count());
++        target.lastFrame      = now;
++
++        ImGui_ImplVulkan_NewFrame(); // uploads the font atlas on the first frame
++        ImGui::NewFrame();
++        drawPanel(effectsOn, target.scale);
++        ImGui::Render();
++
++        VkCommandBuffer          commandBuffer = target.commandBuffers[frame];
++        VkCommandBufferBeginInfo beginInfo     = {};
++        beginInfo.sType                        = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
++        beginInfo.flags                        = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
++        if (pLogicalDevice->vkd.BeginCommandBuffer(commandBuffer, &beginInfo) != VK_SUCCESS)
++        {
++            return false;
++        }
++        VkRenderPassBeginInfo renderPassInfo = {};
++        renderPassInfo.sType                 = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
++        renderPassInfo.renderPass            = target.renderPass;
++        renderPassInfo.framebuffer           = target.framebuffers[imageIndex];
++        renderPassInfo.renderArea.extent     = target.extent;
++        pLogicalDevice->vkd.CmdBeginRenderPass(commandBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
++        ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), commandBuffer);
++        pLogicalDevice->vkd.CmdEndRenderPass(commandBuffer);
++        if (pLogicalDevice->vkd.EndCommandBuffer(commandBuffer) != VK_SUCCESS)
++        {
++            return false;
++        }
++
++        pLogicalDevice->vkd.ResetFences(pLogicalDevice->device, 1, &target.fences[frame]);
++        target.frames++;
++        submit.commandBuffer   = commandBuffer;
++        submit.signalSemaphore = target.semaphores[imageIndex];
++        submit.fence           = target.fences[frame];
++        return true;
++    }
++
++    namespace
++    {
++        // Selection bar behind the row that starts at the cursor.
++        void highlightRow(bool selected, float scale)
++        {
++            if (!selected)
++            {
++                return;
++            }
++            ImDrawList* drawList = ImGui::GetWindowDrawList();
++            ImVec2      start    = ImGui::GetCursorScreenPos();
++            float       left     = ImGui::GetWindowPos().x + 1.0f;
++            float       right    = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - 1.0f;
++            float       gap      = ImGui::GetStyle().ItemSpacing.y * 0.5f;
++            ImVec2      top(left, start.y - gap);
++            ImVec2      bottom(right, start.y + ImGui::GetFrameHeight() + gap);
++            drawList->AddRectFilled(top, bottom, ImGui::GetColorU32(ImGuiCol_Header));
++            drawList->AddRectFilled(top, ImVec2(left + 3.0f * scale, bottom.y), ImGui::GetColorU32(colorEmber));
++        }
++
++        // ProggyClean has no arrow glyphs, so the hint and the choosers draw them.
++        void arrow(ImGuiDir direction, bool bright = false)
++        {
++            float  size     = ImGui::GetFontSize();
++            ImVec2 position = ImGui::GetCursorScreenPos();
++            ImGui::RenderArrow(ImGui::GetWindowDrawList(),
++                               ImVec2(position.x - size * 0.1f, position.y),
++                               ImGui::GetColorU32(bright ? ImGuiCol_Text : ImGuiCol_TextDisabled),
++                               direction,
++                               0.8f);
++            ImGui::Dummy(ImVec2(size * 0.8f, size));
++            ImGui::SameLine(0.0f, 0.0f);
++        }
++
++        // "<  label  >" on a row: the preset and library choosers.
++        void chooser(const char* text, bool dim, bool selected)
++        {
++            arrow(ImGuiDir_Left, selected);
++            if (dim)
++                ImGui::TextDisabled(" %s ", text);
++            else
++                ImGui::Text(" %s ", text);
++            ImGui::SameLine(0.0f, 0.0f);
++            arrow(ImGuiDir_Right, selected);
++            ImGui::NewLine();
++        }
++    } // namespace
++
++    void Overlay::drawEffectRow(const OverlayEffect& effect, bool selected, float scale)
++    {
++        highlightRow(selected, scale);
++        ImGui::AlignTextToFramePadding();
++        ImGui::TextColored(effect.enabled ? colorOn : colorOff, effect.enabled ? " on " : " off");
++        ImGui::SameLine();
++        if (effect.enabled)
++            ImGui::TextUnformatted(effect.label.c_str());
++        else
++            ImGui::TextDisabled("%s", effect.label.c_str());
++    }
++
++    void Overlay::drawParamRow(const OverlayEffect& effect, int index, bool selected, float scale)
++    {
++        const float fontSize   = ImGui::GetFontSize();
++        float       labelWidth = 0.0f;
++        for (const OverlayParam& param : effect.params)
++        {
++            labelWidth = std::max(labelWidth, ImGui::CalcTextSize(param.label.c_str()).x);
++        }
++        const float         indent  = fontSize * 2.5f;
++        const std::string   unknown = "?";
++        const OverlayParam& param   = effect.params[index];
++        highlightRow(selected, scale);
++        const std::string& value = param.hasValue ? param.text : unknown;
++        ImGui::Indent(indent);
++        ImGui::AlignTextToFramePadding();
++        ImGui::TextUnformatted(param.label.c_str());
++        // SameLine's offset is from the window edge and ignores the indent.
++        ImGui::SameLine(ImGui::GetStyle().WindowPadding.x + indent + labelWidth + fontSize);
++        if (param.adjustable)
++        {
++            float fraction = param.hasValue ? (float) ((param.value - param.min) / (param.max - param.min)) : 0.0f;
++            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, selected ? colorEmber : ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram));
++            ImGui::ProgressBar(std::clamp(fraction, 0.0f, 1.0f), ImVec2(fontSize * 9.0f, 0.0f), value.c_str());
++            ImGui::PopStyleColor();
++        }
++        else
++        {
++            ImGui::TextDisabled("%s (fixed)", value.c_str());
++        }
++        ImGui::Unindent(indent);
++    }
++
++    void Overlay::drawPanel(bool effectsOn, float scale)
++    {
++        const float fontSize = ImGui::GetFontSize();
++        ImGui::SetNextWindowPos(ImVec2(12.0f * scale, 12.0f * scale));
++        ImGui::SetNextWindowSizeConstraints(ImVec2(fontSize * 22.0f, 0.0f), ImVec2(FLT_MAX, FLT_MAX));
++        ImGui::Begin("##basalto",
++                     nullptr,
++                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings
++                         | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoInputs);
++
++        ImGui::TextColored(colorEmber, "BASALTO");
++        ImGui::SameLine();
++        ImGui::TextUnformatted(title.c_str());
++        if (!effectsOn)
++        {
++            ImGui::SameLine();
++            ImGui::TextDisabled("(effects off)");
++        }
++        ImGui::Separator();
++
++        std::vector<RowRef> list = rows();
++        bool                adding = false;
++        for (const RowRef& row : list)
++        {
++            bool selected = row == cursor;
++            switch (row.kind)
++            {
++                case Row::Preset:
++                {
++                    highlightRow(selected, scale);
++                    ImGui::AlignTextToFramePadding();
++                    ImGui::TextDisabled("Preset");
++                    ImGui::SameLine();
++                    if (shownPreset < 0)
++                    {
++                        chooser("No preset", true, selected);
++                    }
++                    else
++                    {
++                        // "*": changed in game since this preset was loaded.
++                        std::string label = presets[shownPreset].label + (shownPreset == currentPreset && edited ? "*" : "");
++                        chooser(label.c_str(), false, selected);
++                    }
++                    if (effects.empty())
++                    {
++                        ImGui::TextDisabled("No effects");
++                    }
++                    break;
++                }
++                case Row::Effect: drawEffectRow(effects[row.effect], selected, scale); break;
++                case Row::Param: drawParamRow(effects[row.effect], row.param, selected, scale); break;
++                case Row::Add:
++                {
++                    std::vector<std::string> candidates = addCandidates();
++                    const std::string&       alias      = candidates[std::clamp(addChoice, 0, (int) candidates.size() - 1)];
++                    const std::string        label      = pConfig->getOption<std::string>(alias + ".label", alias);
++                    highlightRow(selected, scale);
++                    ImGui::AlignTextToFramePadding();
++                    ImGui::TextColored(colorEmber, "  + ");
++                    ImGui::SameLine();
++                    ImGui::TextUnformatted("Add");
++                    ImGui::SameLine();
++                    chooser(label.c_str(), !selected, selected);
++                    adding = true;
++                    break;
++                }
++            }
++        }
++        if (effects.empty() && presets.empty())
++        {
++            ImGui::TextDisabled("No effects");
++        }
++
++        ImGui::Separator();
++        arrow(ImGuiDir_Up);
++        arrow(ImGuiDir_Down);
++        ImGui::TextDisabled(" select \xC2\xB7 ");
++        ImGui::SameLine(0.0f, 0.0f);
++        arrow(ImGuiDir_Left);
++        arrow(ImGuiDir_Right);
++        ImGui::TextDisabled(" change \xC2\xB7 Space on/off%s", adding ? "/add" : "");
++        ImGui::TextDisabled("Del remove \xC2\xB7 %s hide", toggleKeyName.c_str());
++        if (!status.empty() && Clock::now() - statusTime < statusDuration)
++            ImGui::TextColored(colorError, "%s", status.c_str());
++        else if (pending || switchPending)
++            ImGui::TextColored(colorEmber, "applying\xC2\x85"); // U+0085 is ProggyClean's ellipsis glyph
++        else if (!stateSaved)
++            ImGui::TextColored(colorEmber, "applied (state file not saved)");
++        else
++            ImGui::TextColored(colorOn, "applied");
++        ImGui::End();
++    }
++} // namespace vkBasalt
+--- a/src/overlay.hpp
++++ b/src/overlay.hpp
+@@ -0,0 +1,188 @@
++#ifndef OVERLAY_HPP_INCLUDED
++#define OVERLAY_HPP_INCLUDED
++
++#include <chrono>
++#include <cstdint>
++#include <memory>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#include "vulkan_include.hpp"
++
++namespace vkBasalt
++{
++    class Config;
++    struct LogicalDevice;
++    struct LogicalSwapchain;
++
++    // Basalto in-game overlay: a small Dear ImGui panel drawn on the final swapchain
++    // image after the effect chain. It lists the preset's effects and the selected
++    // effect's parameters, and changes them with the keyboard (no mouse, and the game
++    // also sees the keys). It can also switch to another preset Basalto offers, add
++    // effects from Basalto's library and remove effects. A change updates the in-memory
++    // config and rebuilds the effect chains through the live-reload path; the result is
++    // written to "<config>.overlay" for Basalto to import. No config file is ever
++    // written, and a rewrite of the config file by Basalto discards overlay changes.
++
++    // One adjustable value ("<key> = <value>" in the config).
++    struct OverlayParam
++    {
++        std::string key;
++        std::string label;
++        bool        adjustable = false; // min and max are known
++        bool        hasValue   = false;
++        double      value      = 0.0;
++        std::string text;                // as written back: Basalto's text until changed here
++        double      min        = 0.0;
++        double      max        = 1.0;
++        double      step       = 0.01;
++        int         decimals   = 2;
++    };
++
++    // One effect of the preset, enabled or not, or one Basalto's library offers.
++    struct OverlayEffect
++    {
++        std::string               alias;
++        std::string               label;
++        bool                      enabled = true;
++        std::string               includePath; // "<alias>.includePath": the folder its #includes need
++        std::string               texturePath; // "<alias>.texturePath": the folder its textures need
++        std::vector<OverlayParam> params;
++    };
++
++    // One preset offered in the game ("preset_<hex>.label", ".id" and ".file").
++    struct OverlayPreset
++    {
++        std::string name;
++        std::string label;
++        std::string id;
++        std::string file; // a complete config; for the preset in use, the config itself
++    };
++
++    // What the present hook submits after the effect command buffer while the panel is visible.
++    struct OverlaySubmit
++    {
++        VkCommandBuffer commandBuffer;
++        VkSemaphore     signalSemaphore; // the present waits on this instead of the effect semaphore
++        VkFence         fence;
++    };
++
++    class Overlay
++    {
++    public:
++        explicit Overlay(Config* pConfig);
++        ~Overlay();
++
++        // Once per present, before the effect submit, with the global lock held. Polls the
++        // keys (only the overlay key while hidden) and returns true when a debounced change
++        // has been written to the in-memory config and the effect chains must be rebuilt.
++        // Effects are test-compiled for this swapchain size and format before they are enabled.
++        bool update(VkExtent2D extent, VkFormat format);
++        // After the rebuild requested by update(): writes the state file.
++        void applied(std::chrono::milliseconds elapsed);
++        // Records the panel for this swapchain image when visible.
++        bool record(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, uint32_t imageIndex, bool effectsOn, OverlaySubmit& submit);
++
++        void destroySwapchain(LogicalSwapchain* pLogicalSwapchain);
++        void destroyDevice(LogicalDevice* pLogicalDevice);
++
++    private:
++        struct Target; // per-swapchain ImGui context and Vulkan objects
++        using Clock = std::chrono::steady_clock;
++
++        struct KeyRepeat
++        {
++            bool              down = false;
++            Clock::time_point next;
++            // Edge, then repeats after 400 ms at about 15 per second.
++            bool fire(bool pressed, Clock::time_point now, bool repeat);
++        };
++
++        // The panel's rows, top to bottom: the preset row (when Basalto offers presets),
++        // each effect with the selected effect's parameters below it, and the Add row
++        // (when the library has effects that are not listed).
++        enum class Row
++        {
++            Preset,
++            Effect,
++            Param,
++            Add,
++        };
++        struct RowRef
++        {
++            Row kind   = Row::Effect;
++            int effect = 0;  // Effect and Param rows
++            int param  = -1; // Param rows
++
++            bool operator==(const RowRef& other) const
++            {
++                return kind == other.kind && effect == other.effect && param == other.param;
++            }
++        };
++
++        Config*                    pConfig;
++        uint32_t                   generation = 0;
++        uint32_t                   toggleKey;
++        std::string                toggleKeyName;
++        std::string                title;
++        std::vector<OverlayEffect> effects;
++
++        std::string                presetId;           // basaltoPresetId of the loaded file; empty: no preset
++        std::vector<OverlayPreset> presets;            // basaltoPresets, in Basalto's order
++        int                        currentPreset = -1; // the loaded one; -1: none of them
++        int                        shownPreset   = -1; // what the preset row shows while choosing
++        bool                       switchPending = false;
++        bool                       edited        = false; // changed in game since the preset was loaded
++        std::vector<std::string>   library;               // basaltoLibrary
++        int                        addChoice = 0;         // index into addCandidates()
++        std::string                includePath;           // reshadeIncludePath to apply
++        std::string                texturePath;           // reshadeTexturePath to apply
++        VkExtent2D                 extent = {};
++        VkFormat                   format = VK_FORMAT_UNDEFINED;
++
++        bool visible       = false;
++        bool primed        = false;
++        bool toggleWasDown = false;
++        bool pending       = false;
++        bool broken        = false;
++        bool stateSaved    = true;
++        RowRef            cursor;
++        std::string       status; // why the last action was refused; shown in red
++        Clock::time_point statusTime;
++        uint64_t          presents = 0;
++        Clock::time_point lastChange;
++        KeyRepeat         upKey, downKey, leftKey, rightKey, spaceKey, deleteKey;
++
++        std::unordered_map<LogicalSwapchain*, std::unique_ptr<Target>> targets;
++
++        void          loadModel();
++        OverlayEffect makeEffect(const std::string& alias, bool enabled) const;
++        std::vector<RowRef>      rows() const;
++        std::vector<std::string> addCandidates() const;
++        void        moveCursor(int delta);
++        void        browsePreset(int direction);
++        void        browseLibrary(int direction);
++        void        toggleEffect();
++        void        addEffect();
++        void        removeEffect();
++        void        adjust(int steps);
++        bool        admit(const OverlayEffect& effect, bool adding);
++        bool        compiles(const std::string& alias, const std::string& path, const std::string& label,
++                             const std::string& include, const std::string& texture);
++        bool        switchPreset(int index);
++        void        refuse(const std::string& message);
++        void        changed(const std::string& what);
++        std::string listedEffects() const;
++        std::string enabledEffects() const;
++        void        writeStateFile();
++
++        std::unique_ptr<Target> createTarget(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain);
++        void                    destroyTarget(Target& target);
++        void                    drawPanel(bool effectsOn, float scale);
++        void                    drawEffectRow(const OverlayEffect& effect, bool selected, float scale);
++        void                    drawParamRow(const OverlayEffect& effect, int index, bool selected, float scale);
++    };
++} // namespace vkBasalt
++
++#endif // OVERLAY_HPP_INCLUDED
+--- a/src/overlay_imgui_config.h
++++ b/src/overlay_imgui_config.h
+@@ -0,0 +1,32 @@
++// Basalto overlay: Dear ImGui build options (IMGUI_USER_CONFIG), so the vendored
++// ImGui files stay unmodified.
++#pragma once
++
++namespace vkBasalt
++{
++    void overlayImGuiAssert(const char* expression, const char* file, int line);
++}
++
++// ImGui runs inside the game's process: a failed assertion is logged, never abort().
++#define IM_ASSERT(_EXPR) \
++    do \
++    { \
++        if (!(_EXPR)) \
++            ::vkBasalt::overlayImGuiAssert(#_EXPR, __FILE__, __LINE__); \
++    } while (0)
++
++#define IMGUI_DISABLE_OBSOLETE_FUNCTIONS
++#define IMGUI_DISABLE_DEMO_WINDOWS
++#define IMGUI_DISABLE_DEBUG_TOOLS
++#define IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS
++// No imgui.ini, no log files, no fonts from disk.
++#define IMGUI_DISABLE_FILE_FUNCTIONS
++
++// glibc 2.43 added new symbol versions of acosf, atan2f and sqrtf. Linking ImGui
++// against them would raise the layer's requirement from GLIBC_2.38 to 2.43, so
++// bind the baseline versions, which every x86-64 glibc provides.
++#if defined(__x86_64__) && defined(__linux__)
++__asm__(".symver acosf,acosf@GLIBC_2.2.5");
++__asm__(".symver atan2f,atan2f@GLIBC_2.2.5");
++__asm__(".symver sqrtf,sqrtf@GLIBC_2.2.5");
++#endif
+--- a/src/vkfuncs.hpp
++++ b/src/vkfuncs.hpp
+@@ -6,7 +6,9 @@
+     FORVKFUNC(GetPhysicalDeviceFormatProperties) \
+     FORVKFUNC(GetPhysicalDeviceMemoryProperties) \
+     FORVKFUNC(GetPhysicalDeviceQueueFamilyProperties) \
+-    FORVKFUNC(GetPhysicalDeviceProperties)
++    FORVKFUNC(GetPhysicalDeviceProperties) \
++    FORVKFUNC(CreateWaylandSurfaceKHR) \
++    FORVKFUNC(DestroySurfaceKHR)
+ 
+ #define VK_DEVICE_FUNCS \
+     FORVKFUNC(AllocateCommandBuffers) \
+@@ -28,6 +30,7 @@
+     FORVKFUNC(CreateCommandPool) \
+     FORVKFUNC(CreateDescriptorPool) \
+     FORVKFUNC(CreateDescriptorSetLayout) \
++    FORVKFUNC(CreateFence) \
+     FORVKFUNC(CreateFramebuffer) \
+     FORVKFUNC(CreateGraphicsPipelines) \
+     FORVKFUNC(CreateImage) \
+@@ -43,6 +46,7 @@
+     FORVKFUNC(DestroyDescriptorPool) \
+     FORVKFUNC(DestroyDescriptorSetLayout) \
+     FORVKFUNC(DestroyDevice) \
++    FORVKFUNC(DestroyFence) \
+     FORVKFUNC(DestroyFramebuffer) \
+     FORVKFUNC(DestroyImage) \
+     FORVKFUNC(DestroyImageView) \
+@@ -66,5 +70,7 @@
+     FORVKFUNC(QueuePresentKHR) \
+     FORVKFUNC(QueueSubmit) \
+     FORVKFUNC(QueueWaitIdle) \
++    FORVKFUNC(ResetFences) \
+     FORVKFUNC(UnmapMemory) \
+-    FORVKFUNC(UpdateDescriptorSets)
++    FORVKFUNC(UpdateDescriptorSets) \
++    FORVKFUNC(WaitForFences)
+--- a/src/vulkan_include.hpp
++++ b/src/vulkan_include.hpp
+@@ -6,6 +6,9 @@
+ #pragma GCC system_header
+ #include "vulkan/vulkan.h"
+ #include "vulkan/vk_layer.h"
++// Basalto overlay: only declares the surface struct and function types; the
++// wl_display/wl_surface types stay opaque, so wayland-client.h is not needed here.
++#include "vulkan/vulkan_wayland.h"
+ 
+ #include <string>
+ 

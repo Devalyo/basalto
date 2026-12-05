@@ -1,0 +1,350 @@
+--- a/src/basalt.cpp
++++ b/src/basalt.cpp
+@@ -8,6 +8,8 @@
+ #include <string>
+ #include <memory>
+ #include <cstring>
++#include <filesystem>
++#include <chrono>
+ 
+ #include "util.hpp"
+ #include "keyboard_input.hpp"
+@@ -366,65 +368,43 @@
+         return result;
+     }
+ 
+-    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_GetSwapchainImagesKHR(VkDevice       device,
+-                                                                  VkSwapchainKHR swapchain,
+-                                                                  uint32_t*      pCount,
+-                                                                  VkImage*       pSwapchainImages)
++    // Creates the effects for an existing set of fake images and records their command buffers.
++    // Basalto: shared by swapchain setup and live reload.
++    void buildEffectChain(LogicalDevice* pLogicalDevice, LogicalSwapchain* pLogicalSwapchain, const std::vector<std::string>& effectStrings)
+     {
+-        scoped_lock l(globalLock);
+-        Logger::trace("vkGetSwapchainImagesKHR " + std::to_string(*pCount));
+-
+-        LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
+-
+-        if (pSwapchainImages == nullptr)
+-        {
+-            return pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, pCount, pSwapchainImages);
+-        }
+-
+-        LogicalSwapchain* pLogicalSwapchain = swapchainMap[swapchain].get();
+-
+-        // If the images got already requested once, return them again instead of creating new images
+-        if (pLogicalSwapchain->fakeImages.size())
+-        {
+-            *pCount = std::min<uint32_t>(*pCount, pLogicalSwapchain->imageCount);
+-            std::memcpy(pSwapchainImages, pLogicalSwapchain->fakeImages.data(), sizeof(VkImage) * (*pCount));
+-            return *pCount < pLogicalSwapchain->imageCount ? VK_INCOMPLETE : VK_SUCCESS;
+-        }
+-
+-        pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, &pLogicalSwapchain->imageCount, nullptr);
+-        pLogicalSwapchain->images.resize(pLogicalSwapchain->imageCount);
+-        pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, &pLogicalSwapchain->imageCount, pLogicalSwapchain->images.data());
+-
+-        std::vector<std::string> effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {"cas"});
+-
+-        // create 1 more set of images when we can't use the swapchain it self
+-        uint32_t fakeImageCount = pLogicalSwapchain->imageCount * (effectStrings.size() + !pLogicalDevice->supportsMutableFormat);
+-
+-        pLogicalSwapchain->fakeImages =
+-            createFakeSwapchainImages(pLogicalDevice, pLogicalSwapchain->swapchainCreateInfo, fakeImageCount, pLogicalSwapchain->fakeImageMemory);
+-        Logger::debug("created fake swapchain images");
+-
+         VkFormat unormFormat = convertToUNORM(pLogicalSwapchain->format);
+ 
++        // Set 0 is fakeImages, which the game renders into. The sets between effects, plus the
++        // final set needed without mutable formats, belong to this chain, so a live reload can
++        // change the number of effects.
++        uint32_t chainSets = effectStrings.empty() ? 0 : effectStrings.size() - 1 + !pLogicalDevice->supportsMutableFormat;
++        if (chainSets > 0)
++        {
++            pLogicalSwapchain->chainImages = createFakeSwapchainImages(pLogicalDevice,
++                                                                       pLogicalSwapchain->swapchainCreateInfo,
++                                                                       pLogicalSwapchain->imageCount * chainSets,
++                                                                       pLogicalSwapchain->chainImageMemory);
++        }
++        auto imageSet = [pLogicalSwapchain](uint32_t set) {
++            const std::vector<VkImage>& source = set == 0 ? pLogicalSwapchain->fakeImages : pLogicalSwapchain->chainImages;
++            uint32_t                    first  = set == 0 ? 0 : (set - 1) * pLogicalSwapchain->imageCount;
++            return std::vector<VkImage>(source.begin() + first, source.begin() + first + pLogicalSwapchain->imageCount);
++        };
++
+         for (uint32_t i = 0; i < effectStrings.size(); i++)
+         {
+             Logger::debug("current effectString " + effectStrings[i]);
+-            std::vector<VkImage> firstImages(pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * i,
+-                                             pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * (i + 1));
++            std::vector<VkImage> firstImages = imageSet(i);
+             Logger::debug(std::to_string(firstImages.size()) + " images in firstImages");
+             std::vector<VkImage> secondImages;
+             if (i == effectStrings.size() - 1)
+             {
+-                secondImages = pLogicalDevice->supportsMutableFormat
+-                                   ? pLogicalSwapchain->images
+-                                   : std::vector<VkImage>(pLogicalSwapchain->fakeImages.end() - pLogicalSwapchain->imageCount,
+-                                                          pLogicalSwapchain->fakeImages.end());
++                secondImages = pLogicalDevice->supportsMutableFormat ? pLogicalSwapchain->images : imageSet(i + 1);
+                 Logger::debug("using swapchain images as second images");
+             }
+             else
+             {
+-                secondImages = std::vector<VkImage>(pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * (i + 1),
+-                                                    pLogicalSwapchain->fakeImages.begin() + pLogicalSwapchain->imageCount * (i + 2));
++                secondImages = imageSet(i + 1);
+                 Logger::debug("not using swapchain images as second images");
+             }
+             Logger::debug(std::to_string(secondImages.size()) + " images in secondImages");
+@@ -472,15 +452,15 @@
+             }
+         }
+ 
+-        if (!pLogicalDevice->supportsMutableFormat)
++        // With no effects, or without mutable formats, the last set is copied to the swapchain.
++        if (effectStrings.empty() || !pLogicalDevice->supportsMutableFormat)
+         {
+-            pLogicalSwapchain->effects.push_back(std::shared_ptr<Effect>(new TransferEffect(
+-                pLogicalDevice,
+-                pLogicalSwapchain->format,
+-                pLogicalSwapchain->imageExtent,
+-                std::vector<VkImage>(pLogicalSwapchain->fakeImages.end() - pLogicalSwapchain->imageCount, pLogicalSwapchain->fakeImages.end()),
+-                pLogicalSwapchain->images,
+-                pConfig.get())));
++            pLogicalSwapchain->effects.push_back(std::shared_ptr<Effect>(new TransferEffect(pLogicalDevice,
++                                                                                            pLogicalSwapchain->format,
++                                                                                            pLogicalSwapchain->imageExtent,
++                                                                                            imageSet(effectStrings.size()),
++                                                                                            pLogicalSwapchain->images,
++                                                                                            pConfig.get())));
+         }
+ 
+         VkImageView depthImageView = pLogicalDevice->depthImageViews.size() ? pLogicalDevice->depthImageViews[0] : VK_NULL_HANDLE;
+@@ -491,12 +471,106 @@
+         Logger::debug("effect count: " + std::to_string(pLogicalSwapchain->effects.size()));
+ 
+         pLogicalSwapchain->commandBuffersEffect = allocateCommandBuffer(pLogicalDevice, pLogicalSwapchain->imageCount);
+-        Logger::debug("allocated ComandBuffers " + std::to_string(pLogicalSwapchain->commandBuffersEffect.size()) + " for swapchain "
+-                      + convertToString(swapchain));
++        Logger::debug("allocated ComandBuffers " + std::to_string(pLogicalSwapchain->commandBuffersEffect.size()));
+ 
+         writeCommandBuffers(
+             pLogicalDevice, pLogicalSwapchain->effects, depthImage, depthImageView, depthFormat, pLogicalSwapchain->commandBuffersEffect);
+         Logger::debug("wrote CommandBuffers");
++    }
++
++    std::filesystem::file_time_type lastWriteTime(const std::string& path)
++    {
++        std::error_code error;
++        auto            time = std::filesystem::last_write_time(path, error);
++        return error ? std::filesystem::file_time_type::min() : time;
++    }
++
++    // Basalto live parameters: with "liveReload = True" the config file is checked every
++    // 30 presents. A changed file is re-read and each effect chain, with its images between
++    // effects, is rebuilt in place, so any change applies without restarting the game.
++    void reloadChangedConfig(LogicalDevice* pLogicalDevice)
++    {
++        static const bool                      enabled  = pConfig->getOption<bool>("liveReload", false);
++        static uint32_t                        presents = 0;
++        static std::filesystem::file_time_type loaded   = lastWriteTime(pConfig->path());
++        if (!enabled || ++presents % 30 != 0)
++        {
++            return;
++        }
++        std::filesystem::file_time_type modified = lastWriteTime(pConfig->path());
++        if (modified == loaded)
++        {
++            return;
++        }
++        loaded = modified;
++        if (!pConfig->reload())
++        {
++            Logger::warn("live reload: cannot read " + pConfig->path());
++            return;
++        }
++        std::vector<std::string> effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {"cas"});
++        auto                     started       = std::chrono::steady_clock::now();
++        // Command buffers still in flight reference the old pipelines.
++        pLogicalDevice->vkd.QueueWaitIdle(pLogicalDevice->queue);
++        for (auto& it : swapchainMap)
++        {
++            LogicalSwapchain* pLogicalSwapchain = it.second.get();
++            if (pLogicalSwapchain->pLogicalDevice != pLogicalDevice || pLogicalSwapchain->commandBuffersEffect.empty())
++            {
++                continue;
++            }
++            pLogicalDevice->vkd.FreeCommandBuffers(pLogicalDevice->device,
++                                                   pLogicalDevice->commandPool,
++                                                   pLogicalSwapchain->commandBuffersEffect.size(),
++                                                   pLogicalSwapchain->commandBuffersEffect.data());
++            pLogicalSwapchain->commandBuffersEffect.clear();
++            pLogicalSwapchain->effects.clear();
++            pLogicalSwapchain->destroyChainImages();
++            buildEffectChain(pLogicalDevice, pLogicalSwapchain, effectStrings);
++            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
++            Logger::info("live reload: applied " + pConfig->path() + " in " + std::to_string(elapsed.count()) + " ms");
++        }
++    }
++
++    VKAPI_ATTR VkResult VKAPI_CALL vkBasalt_GetSwapchainImagesKHR(VkDevice       device,
++                                                                  VkSwapchainKHR swapchain,
++                                                                  uint32_t*      pCount,
++                                                                  VkImage*       pSwapchainImages)
++    {
++        scoped_lock l(globalLock);
++        Logger::trace("vkGetSwapchainImagesKHR " + std::to_string(*pCount));
++
++        LogicalDevice* pLogicalDevice = deviceMap[GetKey(device)].get();
++
++        if (pSwapchainImages == nullptr)
++        {
++            return pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, pCount, pSwapchainImages);
++        }
++
++        LogicalSwapchain* pLogicalSwapchain = swapchainMap[swapchain].get();
++
++        // If the images got already requested once, return them again instead of creating new images
++        if (pLogicalSwapchain->fakeImages.size())
++        {
++            *pCount = std::min<uint32_t>(*pCount, pLogicalSwapchain->imageCount);
++            std::memcpy(pSwapchainImages, pLogicalSwapchain->fakeImages.data(), sizeof(VkImage) * (*pCount));
++            return *pCount < pLogicalSwapchain->imageCount ? VK_INCOMPLETE : VK_SUCCESS;
++        }
++
++        pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, &pLogicalSwapchain->imageCount, nullptr);
++        pLogicalSwapchain->images.resize(pLogicalSwapchain->imageCount);
++        pLogicalDevice->vkd.GetSwapchainImagesKHR(device, swapchain, &pLogicalSwapchain->imageCount, pLogicalSwapchain->images.data());
++
++        std::vector<std::string> effectStrings = pConfig->getOption<std::vector<std::string>>("effects", {"cas"});
++
++        // Basalto: only the images the game renders into; buildEffectChain allocates the rest.
++        uint32_t fakeImageCount = pLogicalSwapchain->imageCount;
++
++        pLogicalSwapchain->fakeImages =
++            createFakeSwapchainImages(pLogicalDevice, pLogicalSwapchain->swapchainCreateInfo, fakeImageCount, pLogicalSwapchain->fakeImageMemory);
++        Logger::debug("created fake swapchain images");
++
++        buildEffectChain(pLogicalDevice, pLogicalSwapchain, effectStrings);
+ 
+         pLogicalSwapchain->semaphores = createSemaphores(pLogicalDevice, pLogicalSwapchain->imageCount);
+         Logger::debug("created semaphores");
+@@ -556,6 +630,7 @@
+         }
+ 
+         LogicalDevice* pLogicalDevice = deviceMap[GetKey(queue)].get();
++        reloadChangedConfig(pLogicalDevice);
+ 
+         std::vector<VkSemaphore> presentSemaphores;
+         presentSemaphores.reserve(pPresentInfo->swapchainCount);
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -39,6 +39,7 @@
+                 continue;
+ 
+             Logger::info("config file: " + cFile);
++            loadedPath = cFile;
+             readConfigFile(configFile);
+             return;
+         }
+@@ -51,6 +52,23 @@
+         this->options = other.options;
+     }
+ 
++    bool Config::reload()
++    {
++        std::ifstream configFile(loadedPath);
++        if (loadedPath.empty() || !configFile.good())
++        {
++            return false;
++        }
++        options.clear();
++        readConfigFile(configFile);
++        return true;
++    }
++
++    const std::string& Config::path() const
++    {
++        return loadedPath;
++    }
++
+     void Config::readConfigFile(std::ifstream& stream)
+     {
+         std::string line;
+@@ -99,7 +117,9 @@
+ 
+     BREAK:
+ 
+-        if (!key.empty() && !value.empty())
++        // Basalto: an empty "effects" is kept, so live reload can turn every effect off
++        // (upstream drops it and falls back to the default CAS effect).
++        if (!key.empty() && (!value.empty() || (foundEquals && key == "effects")))
+         {
+             Logger::info(key + " = " + value);
+             options[key] = value;
+--- a/src/config.hpp
++++ b/src/config.hpp
+@@ -18,6 +18,10 @@
+         Config();
+         Config(const Config& other);
+ 
++        // Basalto: re-read the file this config was loaded from; keeps this object's address.
++        bool               reload();
++        const std::string& path() const;
++
+         template<typename T>
+         T getOption(const std::string& option, const T& defaultValue = {})
+         {
+@@ -28,6 +32,7 @@
+ 
+     private:
+         std::unordered_map<std::string, std::string> options;
++        std::string                                  loadedPath;
+ 
+         void readConfigLine(std::string line);
+         void readConfigFile(std::ifstream& stream);
+--- a/src/logical_swapchain.cpp
++++ b/src/logical_swapchain.cpp
+@@ -8,6 +8,7 @@
+         {
+             effects.clear();
+             defaultTransfer.reset();
++            destroyChainImages();
+ 
+             pLogicalDevice->vkd.FreeCommandBuffers(
+                 pLogicalDevice->device, pLogicalDevice->commandPool, commandBuffersEffect.size(), commandBuffersEffect.data());
+@@ -29,4 +30,18 @@
+             Logger::debug("after DestroySemaphore");
+         }
+     }
++
++    void LogicalSwapchain::destroyChainImages()
++    {
++        for (VkImage image : chainImages)
++        {
++            pLogicalDevice->vkd.DestroyImage(pLogicalDevice->device, image, nullptr);
++        }
++        chainImages.clear();
++        if (chainImageMemory != VK_NULL_HANDLE)
++        {
++            pLogicalDevice->vkd.FreeMemory(pLogicalDevice->device, chainImageMemory, nullptr);
++            chainImageMemory = VK_NULL_HANDLE;
++        }
++    }
+ } // namespace vkBasalt
+--- a/src/logical_swapchain.hpp
++++ b/src/logical_swapchain.hpp
+@@ -31,6 +31,11 @@
+         std::vector<std::shared_ptr<Effect>> effects;
+         std::shared_ptr<Effect>              defaultTransfer;
+         VkDeviceMemory                       fakeImageMemory;
++        // Basalto: images between effects, owned by the current effect chain.
++        std::vector<VkImage>                 chainImages;
++        VkDeviceMemory                       chainImageMemory = VK_NULL_HANDLE;
++
++        void destroyChainImages();
+ 
+         void destroy();
+     };

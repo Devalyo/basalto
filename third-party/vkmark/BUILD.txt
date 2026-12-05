@@ -1,0 +1,61 @@
+vkmark Basalto comparison-window variant 3 — 2026-10-27
+
+Upstream: https://github.com/vkmark/vkmark/tree/2025.01
+Archive: https://codeload.github.com/vkmark/vkmark/tar.gz/refs/tags/2025.01
+Original archive SHA256:
+1ae362844344d0f9878b7a3f13005f77eae705108892a4e8abf237d452d37edc
+
+The bundled source.tar.gz IS the modified corresponding source. It excludes
+upstream models/textures and includes original generated replacements, their
+generator, the modification patch, and this recipe. Extract into a fresh folder.
+
+Build dependencies: C++17 compiler, Meson, Ninja, pkg-config, Python 3, Vulkan
+headers/loader development package, GLM, Assimp, XCB and XCB-ICCCM development
+packages. Node is only needed to regenerate the diagnostic assets. Source has
+precompiled SPIR-V plus GLSL sources as supplied upstream; no shader changes.
+
+From the extracted source folder:
+  node generate-assets.mjs data
+  meson setup build --buildtype=release --prefix=/usr \
+    -Dxcb=true -Dwayland=false -Dkms=false
+  ninja -C build src/vkmark src/xcb.so src/headless.so src/display.so
+  DESTDIR="$PWD/staging" meson install -C build --no-rebuild
+
+Meson install removes build-tree RPATH. The payload ships only vkmark and the
+xcb plugin, not the headless/display plugins. The app passes explicit private
+--data-dir and --winsys-dir paths. No global installation is required.
+
+The original build used GCC 15.3.0, Vulkan headers 1.4.357, GLM 1.0.1,
+Assimp 6.0.5, Meson 1.9.1 on Linux x86-64. Dependency versions/build provenance
+are additionally recorded in manifest.json. Rebuilding on older supported
+distributions is necessary before claiming their ABI compatibility.
+
+Run outside Basalto using a separately rebuilt executable, for example:
+  build/src/vkmark --winsys-dir build/src --data-dir data --winsys xcb \
+    --size 800x600 --benchmark shading:duration=20:shading=phong
+
+To regenerate Basalto's embedded payload from an audited build, use the repo's
+third-party/vkmark/package.mjs. It copies staged binaries, private dependencies,
+license files and the corresponding source, then generates a SHA256 manifest
+and Rust include table. Review changes before redistribution.
+
+Variant 2 additionally patches src/ws/xcb_native_system.cpp to accept a decimal
+BASALTO_PREVIEW_PARENT window identity. The Vulkan renderer is unchanged.
+The separate original host source preview-window.c is beside source.tar.gz,
+not part of the vkmark library. Build with system GTK3/X11 development headers:
+  cc -O2 -Wall -Wextra -Werror preview-window.c -o basalto-preview-window \
+    $(pkg-config --cflags --libs gtk+-3.0 pangoft2 fontconfig)
+Place the executable in staging/usr/bin before running package.mjs. It links
+dynamically against host GTK; no GTK library is redistributed here. The host
+is original Basalto integration code; its public licensing follows the pending
+owner decision, not an inferred license for the whole application.
+
+Variant 3 restyles only the host. Its fonts/ directory holds
+archivo-latin-variable.ttf and jetbrains-mono-latin-variable.ttf, converted
+losslessly from @fontsource-variable/archivo 5.3.0
+(files/archivo-latin-standard-normal.woff2) and
+@fontsource-variable/jetbrains-mono 5.3.0
+(files/jetbrains-mono-latin-wght-normal.woff2) with fontTools:
+  python3 -c 'from fontTools.ttLib import TTFont; f=TTFont(SRC); f.flavor=None; f.save(DST)'
+Pango cannot read WOFF2 through HarfBuzz, hence TTF. The host registers these
+with Pango's fontconfig set at startup and falls back to system fonts.

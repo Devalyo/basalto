@@ -1,0 +1,727 @@
+{
+  "id": "basalto-starter",
+  "revision": 3,
+  "description": "Original color, detail, stylistic and color-vision effects. No shader downloads or dependency setup.",
+  "licenseStatus": "Original Basalto content. Public distribution license pending the project owner's decision.",
+  "effects": [
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0001",
+      "name": "Gentle sharpen",
+      "description": "Adds edge detail with a four-neighbour sharpening filter. Fixed strength: 0.7.",
+      "fileName": "BasaltoSharpen.fx",
+      "sha256": "291875885101e599f6a73fab6d0c14c4e1a4a4cf70030f96797b0480b2068105",
+      "resourceRevision": 3,
+      "parameters": [],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0002",
+      "name": "Gentle contrast",
+      "description": "Separates light and dark around the midtones. Fixed contrast: 1.08.",
+      "fileName": "BasaltoContrast.fx",
+      "sha256": "128ab3112abd8a75a3a43c784488e6797a6dd658c5a3b29c66e4f763c4b2cc4d",
+      "resourceRevision": 3,
+      "parameters": [],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0003",
+      "name": "Rich color",
+      "description": "Increases color saturation. Fixed saturation: 1.25.",
+      "fileName": "BasaltoSaturation.fx",
+      "sha256": "5fc19b2a784e7f4d3ec770cdc40e544ca2d8d1a9be9023d51ad94f68ab04f32c",
+      "resourceRevision": 3,
+      "parameters": [],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0004",
+      "name": "Monochrome",
+      "description": "Removes color using a luminance-weighted grayscale transform.",
+      "fileName": "BasaltoMonochrome.fx",
+      "sha256": "0ff91689399d4a6044fbdbf6ce873788cb72829f6e5105b525fb06283661a5d6",
+      "resourceRevision": 3,
+      "parameters": [],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0101",
+      "name": "Exposure",
+      "description": "Brighten or darken the image in stops.",
+      "fileName": "BasaltoExposure.fx",
+      "sha256": "f2a4c47fd2abd3c5c9f9a71996bd91529119c0d123cb31eace29fd0169000b4d",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoExposureStops",
+          "label": "Exposure (stops)",
+          "default": 0.25,
+          "min": -2,
+          "max": 2,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-no-fxaa-1",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Defaults visually reviewed; explicit default, all-minimum and all-maximum scalar settings reached draw/capture. Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        },
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0102",
+      "name": "Gamma",
+      "description": "Lift or lower midtones without changing the endpoints.",
+      "fileName": "BasaltoGamma.fx",
+      "sha256": "2a8b1e4b0437b009baad2d713cc6c66f515c06c456aea8bd1d576de6f8fc720c",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoGammaValue",
+          "label": "Gamma",
+          "default": 1.1,
+          "min": 0.5,
+          "max": 2.5,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-no-fxaa-1",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Defaults visually reviewed; explicit default, all-minimum and all-maximum scalar settings reached draw/capture. Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        },
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0103",
+      "name": "Levels",
+      "description": "Set the black and white points.",
+      "fileName": "BasaltoLevels.fx",
+      "sha256": "8f2c411812f9a67409dd85731a9a643d5335ac16df4a26c86adbfd504f2a0d7f",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoLevelsBlack",
+          "label": "Black point",
+          "default": 0.03,
+          "min": 0,
+          "max": 0.4,
+          "step": 0.01
+        },
+        {
+          "key": "BasaltoLevelsWhite",
+          "label": "White point",
+          "default": 0.97,
+          "min": 0.6,
+          "max": 1,
+          "step": 0.01
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-no-fxaa-1",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Defaults visually reviewed; explicit default, all-minimum and all-maximum scalar settings reached draw/capture. Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        },
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0104",
+      "name": "Curves",
+      "description": "Blend in a smooth S-curve for stronger contrast.",
+      "fileName": "BasaltoCurves.fx",
+      "sha256": "dc761a5b733919b141773c264ece7e9c984eb41d72931f99a1ed9bc1de976b00",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoCurvesStrength",
+          "label": "Contrast",
+          "default": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-no-fxaa-1",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Defaults visually reviewed; explicit default, all-minimum and all-maximum scalar settings reached draw/capture. Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        },
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0105",
+      "name": "Vibrance",
+      "description": "Boost muted colors more than already saturated colors.",
+      "fileName": "BasaltoVibrance.fx",
+      "sha256": "b1319eb2d838325b0a067e1757e3b150035665ca79a59fd3bd2509dbb9984363",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoVibranceStrength",
+          "label": "Vibrance",
+          "default": 0.6,
+          "min": -1,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0106",
+      "name": "White balance",
+      "description": "Shift warm/cool balance and green/magenta tint.",
+      "fileName": "BasaltoWhiteBalance.fx",
+      "sha256": "cdaa5013749734850f2b1ae03b3a51c0dd3d156f43b011b45b588e11ac2a5ac0",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoWhiteBalanceWarmth",
+          "label": "Warmth",
+          "default": 0.35,
+          "min": -1,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "BasaltoWhiteBalanceTint",
+          "label": "Tint",
+          "default": 0,
+          "min": -1,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0107",
+      "name": "Sepia",
+      "description": "Blend a warm monochrome treatment into the image.",
+      "fileName": "BasaltoSepia.fx",
+      "sha256": "69580692b26ec6902a3664c63ba68a0964187fbacca5f724bee44b353055ae5b",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoSepiaStrength",
+          "label": "Mix",
+          "default": 0.65,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-no-fxaa-1",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Defaults visually reviewed; explicit default, all-minimum and all-maximum scalar settings reached draw/capture. Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        },
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0108",
+      "name": "Vignette",
+      "description": "Darken the edges with a soft elliptical falloff.",
+      "fileName": "BasaltoVignette.fx",
+      "sha256": "71618c8d919eb1652c0b6cca51609b1edc750fae744231cf4321d109745938c9",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoVignetteStrength",
+          "label": "Darkening",
+          "default": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        },
+        {
+          "key": "BasaltoVignetteRadius",
+          "label": "Clear center",
+          "default": 0.3,
+          "min": 0,
+          "max": 0.9,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0109",
+      "name": "Fine grain",
+      "description": "Add fine, animated monochrome grain.",
+      "fileName": "BasaltoGrain.fx",
+      "sha256": "17babe1e15705389ecbcfc20461b59f58558d7b6920a8ca6bc1500c6bef6d616",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoGrainStrength",
+          "label": "Grain",
+          "default": 0.08,
+          "min": 0,
+          "max": 0.2,
+          "step": 0.01
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf010a",
+      "name": "Chromatic aberration",
+      "description": "Separate red and blue toward the edges, by the set number of pixels at the screen edge.",
+      "fileName": "BasaltoChromatic.fx",
+      "sha256": "52446f1c71939b8dbf6ff6e86e0941b048274c753e978fb42c3621bcaca59b63",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoChromaticPixels",
+          "label": "Separation (pixels)",
+          "default": 2,
+          "min": 0,
+          "max": 8,
+          "step": 0.25
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf010b",
+      "name": "Posterize",
+      "description": "Reduce the image to broad color bands.",
+      "fileName": "BasaltoPosterize.fx",
+      "sha256": "f02bb5ad4df94df4acd47ea18126b3d0a02d7775560edd39301abbec599464d6",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoPosterizeSteps",
+          "label": "Color levels",
+          "default": 8,
+          "min": 2,
+          "max": 32,
+          "step": 1
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf010c",
+      "name": "Scanlines",
+      "description": "A simple horizontal scanline treatment, not a full CRT simulation.",
+      "fileName": "BasaltoScanlines.fx",
+      "sha256": "2a45b1a246cbe68e919a6247cb20bd8c7a7778b616b8f6a05dc54293bc2e451e",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoScanlinesStrength",
+          "label": "Darkening",
+          "default": 0.35,
+          "min": 0,
+          "max": 0.8,
+          "step": 0.05
+        },
+        {
+          "key": "BasaltoScanlinesSpacing",
+          "label": "Spacing (pixels)",
+          "default": 3,
+          "min": 2,
+          "max": 8,
+          "step": 1
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf010d",
+      "name": "Sharpen",
+      "description": "Adjust local edge detail with a four-neighbour filter.",
+      "fileName": "BasaltoDetail.fx",
+      "sha256": "f4039f3e63ba04645fd90780edccc89d1fbc297ddc2b7cc395740847c1988118",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoDetailStrength",
+          "label": "Sharpening",
+          "default": 0.8,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0201",
+      "name": "Protanopia assist",
+      "description": "For red-weak or red-blind vision: moves red–green differences the viewer can't see into brightness and blue. Lower the strength for milder colour weakness.",
+      "fileName": "BasaltoProtanAssist.fx",
+      "sha256": "1c1f4451d0c32d8ed5369d25c9cff3aad6f454c0017f60c1e70af585a31d8ae7",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoProtanAssistStrength",
+          "label": "Strength",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0202",
+      "name": "Deuteranopia assist",
+      "description": "For green-weak or green-blind vision, the most common type: moves red–green differences the viewer can't see into brightness and blue. Lower the strength for milder colour weakness.",
+      "fileName": "BasaltoDeutanAssist.fx",
+      "sha256": "746ce0e4c40c65934c0d84fc6e335d0d19e2077f3e872a7920a144abafdbde42",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoDeutanAssistStrength",
+          "label": "Strength",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0203",
+      "name": "Tritanopia assist",
+      "description": "For blue-weak or blue-blind vision (rare): moves blue–yellow differences the viewer can't see into red and green.",
+      "fileName": "BasaltoTritanAssist.fx",
+      "sha256": "2a8540b16433f5e54494bbf76d3629296178f26d254fdcccd682db16694bb6cd",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoTritanAssistStrength",
+          "label": "Strength",
+          "default": 1,
+          "min": 0,
+          "max": 2,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0204",
+      "name": "Protanopia simulation",
+      "description": "Shows roughly how a person without red cones sees the image, for checking and demonstration rather than play. Mix blends with the original; it is not a severity scale.",
+      "fileName": "BasaltoProtanSimulation.fx",
+      "sha256": "67329b4d5c57ab040401ea7b24364968b6728650a756a9095ef93d8e83403595",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoProtanSimulationMix",
+          "label": "Mix",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0205",
+      "name": "Deuteranopia simulation",
+      "description": "Shows roughly how a person without green cones sees the image, for checking and demonstration rather than play. Mix blends with the original; it is not a severity scale.",
+      "fileName": "BasaltoDeutanSimulation.fx",
+      "sha256": "fa03c19a8181b950be200abbfa9c9a094a625291b05d9e3418eaae11fa3d937a",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoDeutanSimulationMix",
+          "label": "Mix",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    },
+    {
+      "id": "8c851d86-0c3e-4e54-a6b9-018bedaf0206",
+      "name": "Tritanopia simulation",
+      "description": "Shows roughly how a person without blue cones sees the image, for checking and demonstration rather than play. Mix blends with the original; it is not a severity scale.",
+      "fileName": "BasaltoTritanSimulation.fx",
+      "sha256": "92169bad44c95eadbdb556f258c6d7f5b1742b5a3b503f496ff233a28081b3a4",
+      "resourceRevision": 3,
+      "parameters": [
+        {
+          "key": "BasaltoTritanSimulationMix",
+          "label": "Mix",
+          "default": 1,
+          "min": 0,
+          "max": 1,
+          "step": 0.05
+        }
+      ],
+      "validation": [
+        {
+          "backendId": "vkbasalt",
+          "backendRevision": "0.3.2.10-basalto-2",
+          "environment": "Linux x86-64/glibc, private Xvfb, Mesa llvmpipe; bundled vkmark texture scene",
+          "coverage": "Revision 3 defaults reached draw/capture through the production preview service (three frames per pane, no backend errors). Unsynchronized, qualitative; not a current-game or arbitrary-value guarantee.",
+          "evidence": "docs/COMMON_EFFECTS.md#native-qualification"
+        }
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "id": "natural",
+      "name": "Natural",
+      "description": "Gentle contrast followed by a little extra color.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0002",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0003"
+      ]
+    },
+    {
+      "id": "crisp",
+      "name": "Crisp",
+      "description": "Gentle sharpening, then contrast and color. You can change the order or disable effects in your copy.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0001",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0002",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0003"
+      ]
+    },
+    {
+      "id": "monochrome",
+      "name": "Monochrome",
+      "description": "A single grayscale effect for a clear visual change.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0004"
+      ]
+    },
+    {
+      "id": "balanced",
+      "name": "Balanced",
+      "description": "Adjustable curves, vibrance and sharpening.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0104",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0105",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf010d"
+      ]
+    },
+    {
+      "id": "warm-film",
+      "name": "Warm film",
+      "description": "Warm balance, fine grain and soft darkened edges.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0106",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0109",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0108"
+      ]
+    },
+    {
+      "id": "retro",
+      "name": "Retro",
+      "description": "Reduced color levels and simple scanlines.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf010b",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf010c"
+      ]
+    },
+    {
+      "id": "color-vision-check",
+      "name": "Color vision check",
+      "description": "Deuteranopia assist, then a deuteranopia simulation: shows which differences the assist restores. For demonstration, not for play.",
+      "shaderIds": [
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0202",
+        "8c851d86-0c3e-4e54-a6b9-018bedaf0205"
+      ]
+    }
+  ]
+}

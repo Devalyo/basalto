@@ -1,0 +1,70 @@
+--- a/src/keyboard_input_x11.cpp
++++ b/src/keyboard_input_x11.cpp
+@@ -5,8 +5,7 @@
+ #include <X11/Xlib.h>
+ #include <X11/keysym.h>
+ 
+-#include <memory>
+-#include <functional>
++#include <mutex>
+ 
+ #include <unistd.h>
+ #include <cstring>
+@@ -26,36 +25,43 @@
+ 
+     bool isKeyPressedX11(uint32_t ks)
+     {
+-        static int usesX11 = -1;
+-
+-        static std::unique_ptr<Display, std::function<void(Display*)>> display;
+-
+-        if (usesX11 < 0)
+-        {
++        // Basalto: upstream passed a null Display to Xlib when XOpenDisplay failed,
++        // crashing the game on its first frame. A function-local static is also
++        // initialized exactly once when several threads present concurrently.
++        static Display* display = []() -> Display* {
+             const char* disVar = getenv("DISPLAY");
+             if (!disVar || !std::strcmp(disVar, ""))
+             {
+-                usesX11 = 0;
+                 Logger::debug("no X11 support");
++                return nullptr;
+             }
+-            else
++            Display* opened = XOpenDisplay(disVar);
++            if (opened)
+             {
+-                display = std::unique_ptr<Display, std::function<void(Display*)>>(XOpenDisplay(disVar), [](Display* d) { XCloseDisplay(d); });
+-                usesX11 = 1;
+                 Logger::debug("X11 support");
+             }
+-        }
++            else
++            {
++                Logger::warn("cannot open the X11 display; the toggle key is disabled");
++            }
++            return opened;
++        }();
+ 
+-        if (!usesX11)
++        if (!display)
+         {
+             return false;
+         }
+ 
++        // The connection is shared by every presenting thread; Xlib is not
++        // thread-safe without XInitThreads.
++        static std::mutex displayMutex;
++        std::lock_guard<std::mutex> lock(displayMutex);
++
+         char keys_return[32];
+ 
+-        XQueryKeymap(display.get(), keys_return);
++        XQueryKeymap(display, keys_return);
+ 
+-        KeyCode kc2 = XKeysymToKeycode(display.get(), (KeySym) ks);
++        KeyCode kc2 = XKeysymToKeycode(display, (KeySym) ks);
+ 
+         return !!(keys_return[kc2 >> 3] & (1 << (kc2 & 7)));
+     }

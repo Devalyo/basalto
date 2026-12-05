@@ -1,0 +1,50 @@
+vkmark 2025.01 — Basalto comparison-window variant 3 (2026-10-27)
+
+vkmark Copyright 2017–2025 Collabora Ltd. and contributors.
+Distributed under GNU LGPL version 2.1 or (at your option) any later version.
+This is a separate executable, not code linked into Basalto. It is provided
+WITHOUT ANY WARRANTY. See licenses/LGPL-2.1.txt and source.tar.gz for the
+complete modified vkmark source, original notices, and rebuild instructions.
+You may modify and rebuild this tool under its license. Basalto verifies its
+managed copy; use a separate source/build directory for modifications.
+
+Basalto variant changes, 2026-10-14:
+- Original mathematical cube/trefoil geometry and diagnostic PNG patterns.
+- Texture and shading scenes select those assets; cube/vertex scenes requiring
+  upstream art are unregistered and excluded from the default benchmark list.
+- Upstream models and textures are omitted, including logos and photographs.
+The new generator and assets are LGPL-2.1-or-later. No license for the Basalto
+application itself is selected by this third-party notice.
+
+Variant 2 changes (2026-10-15): the XCB plugin can create its unchanged Vulkan
+surface under an explicitly supplied parent window. This modification remains
+under vkmark's LGPL terms and is in source.tar.gz/BASALTO-CHANGES.patch.
+basalto-preview-window is a separate original Basalto GTK3 integration helper;
+its complete source is preview-window.c beside this notice. Public release of
+that original code remains pending the owner's Basalto license decision. GTK3
+is dynamically linked from the host, not bundled or copied into this payload.
+
+Variant 3 changes (2026-10-27): basalto-preview-window is restyled to match the
+application (Basalt & Ember). vkmark, its XCB plugin and source.tar.gz code are
+unchanged. The helper now registers two interface fonts shipped under fonts/:
+Archivo (Copyright 2020 The Archivo Project Authors) and JetBrains Mono
+(Copyright 2020 The JetBrains Mono Project Authors), both SIL Open Font License
+1.1; full texts in licenses/OFL-Archivo.txt and licenses/OFL-JetBrains-Mono.txt.
+They are Latin subsets from @fontsource-variable 5.3.0, converted from WOFF2 to
+TTF without other changes. Fontconfig and Pango are used from the host.
+
+Additional components (full notices preserved under licenses/):
+- stb_image: Copyright 2017 Sean Barrett, MIT alternative; notice also in source.
+- Assimp 6.0.5: ASSIMP Development Team and others, BSD and other permissive
+  component notices. Debian's full source copyright inventory is retained.
+- Draco 1.5.7: Google Inc. / The Draco Authors, Apache-2.0.
+- pugixml 1.16: Arseny Kapoulkine and contributors, MIT.
+- minizip (zlib 1.3.2): Gilles Vollant, Even Rouault, Mathias Svensson, zlib license.
+- GLM 1.0.1 headers: G-Truc Creation, MIT.
+- Vulkan headers 1.4.357: Khronos and contributors, Apache-2.0 / MIT.
+
+libvulkan, glibc, libstdc++, libgcc, zlib, XCB/ICCCM, Xvfb and ImageMagick are
+host dependencies, not included in this payload. Vulkan drivers remain managed
+by the distribution. This bundle supports Linux x86-64/glibc only; it is not a
+portable or universally compatible Linux runtime. No upstream endorsement is
+implied. The complete source inventory may mention files not compiled/shipped.
